@@ -11,7 +11,11 @@ import re
 import unicodedata
 from pathlib import Path
 
+from .rules import Decision
+
 DATA_FILE = Path(__file__).with_name("departments.json")
+# Quanti corsi si citano come esempio quando si chiede all'utente se fa parte di un dipartimento.
+COURSE_EXAMPLES = 3
 
 _NOT_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
 _PARENTHESIS = re.compile(r"\([^)]*\)")
@@ -63,6 +67,28 @@ class Departments:
         normalized = f" {normalize(text)} "
         return {name for name, known in self._phrases.items() if any(f" {phrase} " in normalized for phrase in known)}
 
+    def describe(self, structure_name: str) -> dict:
+        """Come presentare il dipartimento all'utente: il nome esteso con la sigla e alcuni corsi."""
+        entry = self._entries[structure_name.lower()]
+        return {"department": f"{entry['full_name']} ({structure_name})",
+                "courses": entry.get("courses", [])[:COURSE_EXAMPLES]}
 
 
 departments = Departments.load()
+
+
+def confirm_department(decision: Decision, said: str, asked: set[int] = frozenset()) -> Decision:
+    """Una sola categoria di un dipartimento non è una certezza finché l'utente non nomina quel dipartimento.
+
+    `said` sono le parole dell'utente, non la query scritta dall'assistente, che potrebbe averlo dedotto.
+    `asked` sono le categorie per cui la conferma è già stata chiesta: non si chiede due volte.
+    """
+    if decision.action != "PROPOSE" or len(decision.categories) != 1:
+        return decision
+    category = decision.categories[0]
+    structure = category.structure_name
+    if not departments.is_department(structure) or category.id in asked:
+        return decision
+    if structure.lower() in departments.named_in(said):
+        return decision
+    return Decision("CONFIRM", decision.categories)

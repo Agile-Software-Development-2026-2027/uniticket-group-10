@@ -7,17 +7,19 @@ from typing import Annotated, Any
 
 import httpx
 from pydantic import Field
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
-from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
 from .client.api import FormField
 from .client.context import ConversationContext
-from .decision import decide_with
+from .decision import confirm_department, decide_with, departments
 from .decision.jev import jev
 
 decision_model = jev
+# Quello che l'assistente legge di una categoria decisa: URL e visibilità restano nel catalogo.
+CANDIDATE_FIELDS = {"id", "name", "description", "structure_id", "structure_name"}
 
 
 @tool(parse_docstring=True)
@@ -97,16 +99,34 @@ async def find_ticket_categories(
     """
     # Ricerca e decisione in un passo solo: i candidati vanno a Jev così come li ordina la ricerca,
     # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
+    messages = (runtime.state or {}).get("messages", [])
     candidates = await runtime.context.uniticket.search_ticket_categories(
         query, excluded_category_ids=excluded_category_ids)
     decision = await to_thread(decide_with, decision_model, query, candidates)
-    return {
+    # Una sola categoria di un dipartimento che l'utente non ha nominato diventa una conferma da chiedere:
+    # si guardano le parole dell'utente, non la query, in cui l'assistente potrebbe averlo dedotto.
+    said = ". ".join(message.text for message in messages if isinstance(message, HumanMessage))
+    decision = confirm_department(decision, said, confirmations_asked(messages))
+    result = {
         "action": decision.action,
-        "categories": [
-            category.model_dump(include={"id", "name", "description", "structure_id", "structure_name"})
-            for category in decision.categories
-        ],
+        "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],
     }
+    if decision.action == "CONFIRM":
+        result.update(departments.describe(decision.categories[0].structure_name))
+    return result
+
+
+def past_decisions(messages: list[AnyMessage]) -> list[tuple[int, dict]]:
+    """Le decisioni già prese da find_ticket_categories in questa conversazione, con la posizione del messaggio."""
+    return [(index, json.loads(message.content)) for index, message in enumerate(messages)
+            if isinstance(message, ToolMessage) and message.name == find_ticket_categories.name
+            and message.status == "success"]
+
+
+def confirmations_asked(messages: list[AnyMessage]) -> set[int]:
+    """Le categorie per cui in questa conversazione è già stata chiesta la conferma del dipartimento."""
+    return {category["id"] for _, decision in past_decisions(messages) if decision["action"] == "CONFIRM"
+            for category in decision["categories"]}
 
 
 @tool

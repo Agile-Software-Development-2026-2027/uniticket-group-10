@@ -14,7 +14,7 @@ from langgraph.types import Command
 
 from .client.api import FormField
 from .client.context import ConversationContext
-from .decision import confirm_department, decide_with, departments
+from .decision import belongs_elsewhere, confirm_department, decide_with, departments
 from .decision.jev import jev
 
 decision_model = jev
@@ -100,8 +100,9 @@ async def find_ticket_categories(
     # Ricerca e decisione in un passo solo: i candidati vanno a Jev così come li ordina la ricerca,
     # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
     messages = (runtime.state or {}).get("messages", [])
+    excluded = [*(excluded_category_ids or []), *confirmations_declined(messages)]
     candidates = await runtime.context.uniticket.search_ticket_categories(
-        query, excluded_category_ids=excluded_category_ids)
+        query, excluded_category_ids=excluded or None)
     decision = await to_thread(decide_with, decision_model, query, candidates)
     # Una sola categoria di un dipartimento che l'utente non ha nominato diventa una conferma da chiedere:
     # si guardano le parole dell'utente, non la query, in cui l'assistente potrebbe averlo dedotto.
@@ -127,6 +128,26 @@ def confirmations_asked(messages: list[AnyMessage]) -> set[int]:
     """Le categorie per cui in questa conversazione è già stata chiesta la conferma del dipartimento."""
     return {category["id"] for _, decision in past_decisions(messages) if decision["action"] == "CONFIRM"
             for category in decision["categories"]}
+
+
+def confirmations_declined(messages: list[AnyMessage]) -> list[int]:
+    """Le categorie di cui si è chiesta conferma a chi poi ha detto di essere di un altro dipartimento.
+
+    Non vanno riproposte: senza questo, se l'assistente ricerca senza escluderle, la stessa categoria
+    torna da sola e, a conferma già chiesta, passa per la risposta giusta. La risposta alla conferma è
+    quello che l'utente scrive prima della ricerca seguente: un corso nominato dopo, in un'altra
+    richiesta, non è un no.
+    """
+    decisions = past_decisions(messages)
+    declined = []
+    for (index, decision), (next_index, _) in zip(decisions, [*decisions[1:], (len(messages), None)]):
+        if decision["action"] != "CONFIRM":
+            continue
+        answer = ". ".join(message.text for message in messages[index + 1:next_index]
+                           if isinstance(message, HumanMessage))
+        declined += [category["id"] for category in decision["categories"]
+                     if belongs_elsewhere(category["structure_name"], answer)]
+    return declined
 
 
 @tool

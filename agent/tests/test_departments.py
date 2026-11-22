@@ -106,3 +106,31 @@ def test_the_tool_does_not_ask_again_after_a_confirmation(client):
     again = find(client, [HumanMessage("Mi serve un certificato di laurea"), answered(first), HumanMessage("sì")])
 
     assert again["action"] == "PROPOSE"
+
+
+def test_the_tool_drops_the_category_if_the_user_is_of_another_department(client):
+    first = find(client, [HumanMessage("Mi serve un certificato di laurea")])
+
+    again = find(client, [HumanMessage("Mi serve un certificato di laurea"), answered(first),
+                          HumanMessage("Studentessa di Giurisprudenza")])
+
+    assert 1 not in [category["id"] for category in again["categories"]]
+    assert client.search_ticket_categories.await_args.kwargs["excluded_category_ids"] == [1]
+
+
+def test_a_department_named_before_the_confirmation_does_not_drop_the_category(client):
+    first = find(client, [HumanMessage("Mi serve un certificato di laurea")])
+    asked = answered(first)
+
+    assert tools.confirmations_declined([HumanMessage("Ho un amico a Giurisprudenza"), asked, HumanMessage("sì")]) == []
+    assert tools.confirmations_declined([asked, HumanMessage("studio Biologia, non Fisica")]) == []
+    assert tools.confirmations_declined([asked, HumanMessage("faccio giurisprudenza")]) == [1]
+
+
+def test_a_department_named_in_a_later_request_does_not_drop_the_category(client):
+    asked = answered(find(client, [HumanMessage("Mi serve un certificato di laurea")]))
+    proposed = answered({"action": "PROPOSE", "categories": []})
+
+    later = [asked, HumanMessage("sì"), proposed, HumanMessage("ora un esonero, seguo anche un corso di Giurisprudenza")]
+
+    assert tools.confirmations_declined(later) == []

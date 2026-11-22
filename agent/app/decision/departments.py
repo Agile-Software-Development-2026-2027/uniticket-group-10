@@ -92,3 +92,9 @@ def confirm_department(decision: Decision, said: str, asked: set[int] = frozense
     if structure.lower() in departments.named_in(said):
         return decision
     return Decision("CONFIRM", decision.categories)
+
+
+def belongs_elsewhere(structure_name: str, said: str) -> bool:
+    """L'utente ha nominato un dipartimento o un corso di studi, e non è quello di questa struttura."""
+    named = departments.named_in(said)
+    return bool(named) and structure_name.lower() not in named

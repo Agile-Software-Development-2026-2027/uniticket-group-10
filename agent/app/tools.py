@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from langchain_core.callbacks import adispatch_custom_event
-from langchain_core.messages import AnyMessage, ToolMessage
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool, ToolException
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
@@ -18,6 +18,7 @@ from tavily import AsyncTavilyClient
 
 from .client.api import FormField
 from .client.context import ConversationContext
+from .conversation import questions_asked
 from .decision import decide_with, stop_asking
 from .decision.jev import jev
 from .guardrail.node import visible
@@ -109,8 +110,7 @@ async def find_ticket_categories(
         query: La richiesta dell'utente con le sue parole, completa di quello che ha detto nei messaggi precedenti.
         excluded_category_ids: ID delle categorie da non considerare, per esempio quelle che l'utente ha già scartato.
     """
-    # Ricerca e decisione in un passo solo: i candidati vanno a Jev così come li ordina la ricerca,
-    # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
+    # I candidati vanno a Jev nell'ordine della ricerca, senza passare dall'LLM.
     # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
     messages = visible((runtime.state or {}).get("messages", []))
     candidates = await runtime.context.uniticket.search_ticket_categories(
@@ -122,24 +122,6 @@ async def find_ticket_categories(
         "action": decision.action,
         "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],
     }
-
-
-def past_decisions(messages: list[AnyMessage]) -> list[tuple[int, dict]]:
-    """Le decisioni già prese da find_ticket_categories in questa conversazione, con la posizione del messaggio."""
-    return [(index, json.loads(message.content)) for index, message in enumerate(messages)
-            if isinstance(message, ToolMessage) and message.name == find_ticket_categories.name
-            and message.status == "success"]
-
-
-def questions_asked(messages: list[AnyMessage]) -> int:
-    """Quante domande (ASK) sono state fatte per la richiesta in corso: una proposta o un "non c'è" la chiudono."""
-    asked = 0
-    for _, decision in past_decisions(messages):
-        if decision["action"] == "ASK":
-            asked += 1
-        elif decision["action"] in ("PROPOSE", "NO_MATCH"):
-            asked = 0
-    return asked
 
 
 @tool

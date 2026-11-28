@@ -11,7 +11,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
-from app import tools
+from app import conversation, tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
 from app.client.context import ConversationContext, UserContext
 from app.decision import Estimate
@@ -561,10 +561,14 @@ def decided(action, *ids):
     return ToolMessage(content=content, name="find_ticket_categories", tool_call_id=f"call-{action}")
 
 
+def test_the_conversation_recognizes_the_results_of_the_find_tool():
+    assert tools.find_ticket_categories.name == conversation.FIND_TOOL
+
+
 def test_questions_are_counted_for_the_current_request_only():
-    assert tools.questions_asked([decided("ASK", 1), decided("ASK", 2)]) == 2
-    assert tools.questions_asked([decided("ASK", 1), decided("PROPOSE", 2), decided("ASK", 3)]) == 1
-    assert tools.questions_asked([decided("ASK", 1), decided("NO_MATCH")]) == 0
+    assert conversation.questions_asked([decided("ASK", 1), decided("ASK", 2)]) == 2
+    assert conversation.questions_asked([decided("ASK", 1), decided("PROPOSE", 2), decided("ASK", 3)]) == 1
+    assert conversation.questions_asked([decided("ASK", 1), decided("NO_MATCH")]) == 0
 
 
 def test_finding_stops_asking_when_no_match_stays_the_most_probable(find_graph, monkeypatch):

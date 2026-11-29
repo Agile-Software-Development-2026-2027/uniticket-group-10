@@ -135,7 +135,7 @@ async def suggest_tickets(
 async def validate_form(
     ticket_id: Annotated[int, Field(gt=0, strict=True)],
     data: dict[str, Any],
-    runtime: ToolRuntime[UserContext],
+    runtime: ToolRuntime[ConversationContext],
 ) -> dict:
     """Controlla i dati raccolti per un modulo senza creare, inviare o modificare richieste.
 

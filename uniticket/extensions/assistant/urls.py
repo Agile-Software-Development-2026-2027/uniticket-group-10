@@ -2,7 +2,7 @@ from django.urls import include, path
 
 from .thread import CreateThreadView
 
-from .api import AgentProxyView
+from .api import AgentProxyView, FormFieldsView
 from .catalog import AvailableCategoriesView, AvailableStructuresView
 
 from .search import CategorySearchView
@@ -11,6 +11,7 @@ from .form_validation_api import CategoryFormValidationView
 
 urlpatterns = [
     path("api/assistant", AgentProxyView.as_view(), name="assistant_agent"),
+    path("api/assistant/form-fields/", FormFieldsView.as_view(), name="assistant_form_fields"),
     path("api/assistant/structures/", AvailableStructuresView.as_view(), name="assistant_structures"),
     path("api/assistant/categories/", AvailableCategoriesView.as_view(), name="assistant_categories"),
     path("api/assistant/categories/<int:category_id>/form-schema/", CategoryFormSchemaView.as_view(), name="assistant_form_schema"),

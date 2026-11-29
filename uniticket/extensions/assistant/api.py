@@ -80,7 +80,7 @@ class AgentProxyView(APIView):
                 "POST",
                 settings.ASSISTANT_AGENT_URL,
                 json=request.data | {
-                    "user" : get_user_context(request),
+                    "user": get_user_context(request),
                 },
                 cookies={settings.SESSION_COOKIE_NAME: request.session.session_key},
                 headers={
@@ -107,3 +107,40 @@ class AgentProxyView(APIView):
         response = StreamingHttpResponse(stream, content_type="text/event-stream")
         response["Cache-Control"] = "no-store"
         return response
+
+
+class FormFieldsView(APIView):
+    """Forward form field updates to the agent without triggering an LLM run."""
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser]
+    renderer_classes = [JSONRenderer]
+
+    def perform_content_negotiation(self, request, force=False):
+        return JSONRenderer(), "application/json"
+
+    def post(self, request):
+        serializer = AgentRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        thread_id = serializer.validated_data["threadId"]
+
+        if not AssistantThread.objects.filter(id=thread_id, user=request.user).exists():
+            raise PermissionDenied("Thread not found or access denied")
+
+        upstream_url = f"{settings.ASSISTANT_AGENT_URL.rsplit('/', 1)[0]}/form-fields"
+        try:
+            with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+                upstream = client.post(
+                    upstream_url,
+                    json=request.data,
+                    cookies={settings.SESSION_COOKIE_NAME: request.session.session_key},
+                )
+        except httpx.RequestError:
+            logger.exception("Form fields sync failed (thread_id=%s)", thread_id)
+            return Response({"detail": "Agent unavailable"}, status=503)
+
+        if upstream.status_code != 200:
+            return Response({"detail": "Invalid agent response"}, status=502)
+
+        return Response(upstream.json(), status=200)

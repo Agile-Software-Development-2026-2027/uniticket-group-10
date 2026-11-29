@@ -5,7 +5,13 @@ import { HttpAgent } from "@ag-ui/client";
 
 import { createI18n, I18nContext } from "./i18n";
 import { createDjangoFetch } from "./django/fetch";
-import { TicketFormContext, useTicketForm, useTicketFormContext } from "./django/use-ticket-form";
+import {
+  FIELD_UPDATE_EVENT,
+  TicketFormContext,
+  useTicketForm,
+  useTicketFormContext,
+  type FieldUpdateDetail,
+} from "./django/use-ticket-form";
 import { assistantToolkit } from "./tools";
 import { Widget } from "./components/widget";
 import "./styles/widget.css";
@@ -89,14 +95,14 @@ function AssistantSession({ apiUrl = "/api/assistant", csrfToken = "", children 
 
   return (
     <TicketForm>
-    <ActiveAssistantSession
-      key={url.href}
-      url={url.href}
-      request={request}
-      initialThreadId={threadId}
-    >
-      {children}
-    </ActiveAssistantSession>
+      <ActiveAssistantSession
+        key={url.href}
+        url={url.href}
+        request={request}
+        initialThreadId={threadId}
+      >
+        {children}
+      </ActiveAssistantSession>
     </TicketForm>
   );
 }
@@ -118,11 +124,33 @@ function ActiveAssistantSession({
   const selectedCategoryRef = useRef(selectedCategory);
   selectedCategoryRef.current = selectedCategory;
 
+  const syncQueueRef = useRef(Promise.resolve());
+
+  useEffect(() => {
+    const syncUrl = new URL("form-fields/", url.endsWith("/") ? url : `${url}/`).href;
+    const onFieldUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
+      if (!detail) return;
+      syncQueueRef.current = syncQueueRef.current
+        .then(() =>
+          request(syncUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ threadId, ...detail }),
+          }).then(() => undefined),
+        )
+        .catch(() => undefined);
+    };
+
+    document.addEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
+    return () => document.removeEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
+  }, [request, threadId, url]);
+
   const agent = useMemo(
     () =>
       new HttpAgent({
         url,
-       fetch: async (input, init) => {
+        fetch: async (input, init) => {
           const body = JSON.parse(String(init?.body ?? "{}"));
           const selectedForm = selectedCategoryRef.current;
 
@@ -130,10 +158,9 @@ function ActiveAssistantSession({
             ...init,
             body: JSON.stringify({
               ...body,
-              ...(selectedForm!== null &&
+              ...(selectedForm !== null &&
                 selectedForm !== "" &&
-                Number.isFinite(Number(selectedForm)) &&
-                { selected_form: Number(selectedForm) }),
+                Number.isFinite(Number(selectedForm)) && { selected_form: Number(selectedForm) }),
             }),
           });
         },
@@ -167,8 +194,8 @@ function ActiveAssistantSession({
         }),
       })}
     >
-        {children}
-        <Widget />
+      {children}
+      <Widget />
     </AssistantRuntimeProvider>
   );
 }

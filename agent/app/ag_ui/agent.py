@@ -81,11 +81,18 @@ class UniTicketAgent(SaferAgent):
 
     async def run(self, input: RunAgentInput):
         if self._runtime_context is not None and isinstance(input.state, dict):
-            self._runtime_context.category_id = _parse_category_id(input.state)
+            if "category_id" in input.state:
+                next_category = _parse_category_id(input.state)
+                if next_category != self._runtime_context.category_id:
+                    self._runtime_context.form_fields = {}
+                self._runtime_context.category_id = next_category
 
             raw_fields = input.state.get("form_fields")
             if isinstance(raw_fields, dict):
-                self._runtime_context.form_fields = dict(raw_fields)
+                self._runtime_context.form_fields.update(raw_fields)
+
+            input.state["category_id"] = self._runtime_context.category_id
+            input.state["form_fields"] = dict(self._runtime_context.form_fields)
 
         async for event in super().run(input):
             yield event

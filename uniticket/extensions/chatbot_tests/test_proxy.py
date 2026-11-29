@@ -4,7 +4,9 @@ from uuid import uuid4
 
 import httpx
 from django.conf import settings
+from django.contrib.auth import get_user_model
 
+from assistant.models import AssistantThread
 from .base import ProxyTestCase
 
 
@@ -17,7 +19,7 @@ class AgUiProxyTests(ProxyTestCase):
             "context": [],
             "state": {},
             "forwardedProps": {},
-            "user" : {},
+            "user": {},
         })
 
         response = self.post()
@@ -86,3 +88,35 @@ class AgUiProxyTests(ProxyTestCase):
                 self.assertEqual(response.json(), {"detail": "Invalid agent response"})
                 self.assertTrue(self.upstream.is_closed)
                 self.assertTrue(self.http_client.is_closed)
+
+    def test_form_fields_sync_forwards_to_agent_and_checks_thread_owner(self):
+        self.upstream = httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            content=b'{"ok": true, "category_id": 12, "form_fields": {"subject": "Test"}}',
+        )
+        payload = {
+            "threadId": self.payload["threadId"],
+            "category_id": 12,
+            "field_id": "subject",
+            "value": "Test",
+        }
+
+        response = self.client.post(
+            "/api/assistant/form-fields/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["form_fields"], {"subject": "Test"})
+        self.assertTrue(str(self.requests[0].url).endswith("/form-fields"))
+
+        other_user = get_user_model().objects.create_user(username="other", password="secret")
+        other_thread = AssistantThread.objects.create(user=other_user)
+        forbidden = self.client.post(
+            "/api/assistant/form-fields/",
+            data=json.dumps({**payload, "threadId": str(other_thread.id)}),
+            content_type="application/json",
+        )
+        self.assertEqual(forbidden.status_code, 403)

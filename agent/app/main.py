@@ -44,10 +44,10 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
     user_ctx_data = request_data["user"]
 
     # Set an invalid form id if not available.
-    if "selected_form" in request_data:
-        selected_form = int(request_data["selected_form"])
+    if "category_id" in request_data:
+        category_id = int(request_data["category_id"])
     else:
-        selected_form = None
+        category_id = None
 
     async def event_generator():
         async with UniTicketClient(session_cookie=session_cookie) as client:
@@ -60,7 +60,7 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
                 is_employee=user_ctx_data["is_employee"],
             )
 
-            ctx = ConversationContext(uniticket=client, user=user_ctx, category_id=selected_form)
+            ctx = ConversationContext(uniticket=client, user=user_ctx, category_id=category_id)
 
             request_agent = agent.for_request(ctx) # Clona agent e le assegna il context
             async for event in request_agent.run(input_data):

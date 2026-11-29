@@ -26,19 +26,9 @@ per aggiornarli. Compila solo i campi appartenenti al modulo attualmente aperto,
 valori non richiesti e non inviare mai il ticket.
 Rispondi in modo breve e chiaro nella lingua usata dall’utente."""
 
-
-def _uniticket_state_reducer(
-    current: dict[str, Any],
-    update: dict[str, Any],
-) -> dict[str, Any]:
-    return {**current, **update}
-
 class UniTicketState(TypedDict, total=False):
     category_id: int | None
-    form_fields: Annotated[
-        dict[str, Any],
-        _uniticket_state_reducer,
-    ]
+    form_fields: dict[str, Any]
 
 class GraphState(AgentState, UniTicketState):
     pass
@@ -49,6 +39,24 @@ def route_to_agent(state: GraphState) -> str:
         return "form_filler_agent"
     return "triage_agent"
 
+def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
+    category_id = runtime.context.category_id
+    form_fields = runtime.context.form_fields
+    previous_category_id = state.get("category_id")
+
+    # Clear form fields if we have switched ticket.
+    if category_id != previous_category_id:
+        return {
+            "category_id" : category_id,
+            "form_fields" : form_fields,
+        }
+
+    # Update form fields taking into account user provided ones.
+    previous_form_fields = state.get("form_fields") or {}
+
+    return {
+        "form_fields" : previous_form_fields | form_fields,
+    }
 
 def create_graph(checkpointer=None):
     triage_agent = create_agent(
@@ -96,11 +104,14 @@ def create_graph(checkpointer=None):
         # Same problem as before...
         #context_schema=ConversationContext
         )
+    
+    workflow.add_node("state_sync", synchronization_node)
     workflow.add_node("triage_agent", triage_node)
     workflow.add_node("form_filler_agent", form_filler_node)
 
+    workflow.add_edge(START, "state_sync")
     workflow.add_conditional_edges(
-        START,
+        "state_sync",
         route_to_agent,
         {
             "triage_agent": "triage_agent",

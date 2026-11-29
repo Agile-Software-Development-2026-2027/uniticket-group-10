@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import uuid4
@@ -5,8 +6,12 @@ from uuid import uuid4
 from ag_ui.core import EventType, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from ag_ui_langgraph import LangGraphAgent
 from fastapi.testclient import TestClient
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.graph import END, START, StateGraph
 
+from app import graph as graph_module
 from app import main
 from app.ag_ui.agent import UniTicketAgent
 from app.client.api import UniTicketAPI
@@ -32,6 +37,32 @@ def make_conversation_context(uniticket=None):
             is_employee=False,
         ),
     )
+
+
+class FakeFormFillerModel(BaseChatModel):
+    @property
+    def _llm_type(self) -> str:
+        return "fake-form-filler"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if any(isinstance(m, ToolMessage) for m in messages):
+            msg = AIMessage(content="Campo compilato.")
+        else:
+            msg = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "set_field",
+                        "args": {"field_id": "subject", "value": "Acquisto cavi HDMI"},
+                        "id": "call_1",
+                        "type": "tool_call",
+                    }
+                ],
+            )
+        return ChatResult(generations=[ChatGeneration(message=msg)])
 
 
 class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
@@ -76,27 +107,56 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(received, [finished])
 
-    async def test_run_syncs_opened_form_state_into_runtime_context(self):
+    async def test_run_syncs_opened_form_state_into_runtime_context_and_handles_none_state(self):
         context = make_conversation_context()
+        context.category_id = 12
+        context.form_fields = {"subject": "Iniziale"}
         request_agent = self.agent.for_request(context)
-        input_data = RunAgentInput(
+
+        seen_states = []
+
+        async def capture_run(agent, input):
+            seen_states.append(dict(input.state))
+            yield RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id="thread-1", run_id="run-1")
+
+        input_none_state = RunAgentInput(
             thread_id="thread-1",
             run_id="run-1",
             messages=[],
-            state={"category_id": "12", "form_fields": {"subject": "Test"}},
+            state=None,
             tools=[],
             context=[],
             forwarded_props={},
         )
 
-        async def events(agent, input):
-            yield RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id="thread-1", run_id="run-1")
+        with patch.object(LangGraphAgent, "run", capture_run):
+            _ = [event async for event in request_agent.run(input_none_state)]
 
-        with patch.object(LangGraphAgent, "run", events):
-            _ = [event async for event in request_agent.run(input_data)]
+        self.assertEqual(seen_states, [{"category_id": 12, "form_fields": {"subject": "Iniziale"}}])
 
-        self.assertEqual(context.category_id, 12)
-        self.assertEqual(context.form_fields, {"subject": "Test"})
+    async def test_create_graph_propagates_context_to_form_filler_and_set_field(self):
+        uniticket = AsyncMock(spec=UniTicketAPI)
+        uniticket.get_form_schema.return_value = SimpleNamespace(
+            fields=[SimpleNamespace(id="subject", disabled=False, label="Oggetto", type="text", required=True)]
+        )
+        ctx = make_conversation_context(uniticket=uniticket)
+        ctx.category_id = 12
+
+        with patch.object(graph_module, "llm", FakeFormFillerModel()):
+            compiled = graph_module.create_graph()
+
+        result = await compiled.ainvoke(
+            {
+                "messages": [HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")],
+                "category_id": 12,
+                "form_fields": {},
+            },
+            context=ctx,
+        )
+
+        uniticket.get_form_schema.assert_awaited_once_with(12)
+        self.assertEqual(ctx.form_fields, {"subject": "Acquisto cavi HDMI"})
+        self.assertEqual(result["form_fields"], {"subject": "Acquisto cavi HDMI"})
 
     def test_form_fields_sync_updates_clears_and_resets_without_invoking_llm(self):
         thread_id = str(uuid4())

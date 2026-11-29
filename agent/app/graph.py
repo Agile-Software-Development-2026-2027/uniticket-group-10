@@ -1,14 +1,13 @@
 """Grafo condiviso da FastAPI e test: routing tra agente di triage e sub-agente form-filler."""
 
 from typing import Any
-from typing_extensions import runtime
 
 from langchain.agents import create_agent
 from langchain_core.messages import SystemMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.runtime import Runtime
 
 from .client.context import ConversationContext
-
 from .llm import llm
 from .tools import form_filler_tools, triage_tools
 
@@ -23,7 +22,7 @@ per verificare gli identificativi (`id`), le etichette (`label`), l'obbligatorie
 - Se l'utente ha già fornito dei valori, individua i campi corrispondenti e chiama subito `set_field` per aggiornarli.
 - Se l'utente chiede aiuto per compilare il modulo senza fornire valori, NON descrivere lo schema JSON e NON proporre conversioni di formato: elenca in modo breve e chiaro i campi obbligatori (e le eventuali opzioni disponibili) chiedendo all'utente quali valori vuole inserire.
 Compila solo i campi modificabili del modulo aperto, non inventare valori non richiesti e non inviare mai il ticket.
-Rispondi in modo breve e chiaro nella lingua usata dall'utente."""
+Rispondi in modo breve e chiaro nella lingua usata dall’utente."""
 
 
 class UniTicketState(MessagesState):
@@ -43,16 +42,18 @@ def create_graph(checkpointer=None):
         model=llm,
         tools=triage_tools,
         system_prompt=TRIAGE_SYSTEM_PROMPT,
+        context_schema=ConversationContext,
     )
     form_filler_agent = create_agent(
         model=llm,
         tools=form_filler_tools,
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
+        context_schema=ConversationContext,
     )
 
-    async def form_filler_node(state: UniTicketState):
+    async def form_filler_node(state: UniTicketState, runtime: Runtime[ConversationContext]):
         category_id = state.get("category_id")
-        form_fields = state.get("form_fields") or {}
+        form_fields = dict(state.get("form_fields") or {})
 
         context_msg = SystemMessage(
             content=(
@@ -61,21 +62,27 @@ def create_graph(checkpointer=None):
             )
         )
         result = await form_filler_agent.ainvoke(
-            {"messages": [context_msg, *state["messages"]]}
+            {"messages": [context_msg, *state["messages"]]},
+            context=runtime.context,
         )
         new_messages = result["messages"][len(state["messages"]) + 1 :]
         updated_fields = (
             dict(runtime.context.form_fields)
-            if runtime is not None and getattr(runtime, "context", None) is not None
+            if runtime.context is not None
             else form_fields
         )
-        return {"messages": new_messages, "form_fields": updated_fields}
-
-    workflow = StateGraph(
-        UniTicketState,
-        # Same problem as before...
-        #context_schema=ConversationContext
+        updated_category_id = (
+            runtime.context.category_id
+            if runtime.context is not None
+            else category_id
         )
+        return {
+            "messages": new_messages,
+            "category_id": updated_category_id,
+            "form_fields": updated_fields,
+        }
+
+    workflow = StateGraph(UniTicketState, context_schema=ConversationContext)
     workflow.add_node("triage_agent", triage_agent)
     workflow.add_node("form_filler_agent", form_filler_node)
 

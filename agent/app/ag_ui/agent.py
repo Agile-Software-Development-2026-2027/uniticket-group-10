@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from ag_ui.core import EventType, RunAgentInput, RunErrorEvent, StateSnapshotEvent
+from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
 from ag_ui_langgraph import LangGraphAgent
 
 from ..client.context import ConversationContext
@@ -16,7 +16,6 @@ ALLOWED_EVENTS = {
     EventType.TOOL_CALL_START,
     EventType.TOOL_CALL_END,
     EventType.TOOL_CALL_RESULT,
-    EventType.STATE_SNAPSHOT,
 }
 
 logger = logging.getLogger(__name__)
@@ -96,19 +95,3 @@ class UniTicketAgent(SaferAgent):
 
         async for event in super().run(input):
             yield event
-
-        if (
-            self._runtime_context is not None
-            and (
-                self._runtime_context.category_id is not None
-                or self._runtime_context.form_fields
-            )
-            and (self.allow_events is None or EventType.STATE_SNAPSHOT in self.allow_events)
-        ):
-            yield StateSnapshotEvent(
-                type=EventType.STATE_SNAPSHOT,
-                snapshot={
-                    "category_id": self._runtime_context.category_id,
-                    "form_fields": dict(self._runtime_context.form_fields),
-                },
-            )

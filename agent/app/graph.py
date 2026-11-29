@@ -1,6 +1,7 @@
 """Grafo condiviso da FastAPI e test: routing tra agente di triage e sub-agente form-filler."""
 
 from typing import Any
+from typing_extensions import runtime
 
 from langchain.agents import create_agent
 from langchain_core.messages import SystemMessage
@@ -17,12 +18,12 @@ Se la richiesta è ambigua, chiedi un chiarimento. Non puoi creare ticket.
 Rispondi in modo breve e chiaro nella lingua usata dall’utente."""
 
 FORM_FILLER_SYSTEM_PROMPT = """Sei l'assistente UniTicket dedicato alla compilazione del modulo aperto.
-Prima di modificare un campo, usa `get_form_schema` passando il `category_id` del modulo aperto
-per verificare gli identificativi (`id`), le etichette (`label`), i vincoli e le opzioni (`choices`).
-Determina quali campi corrispondono alle informazioni fornite dall'utente e usa `set_field`
-per aggiornarli. Compila solo i campi appartenenti al modulo attualmente aperto, non inventare
-valori non richiesti e non inviare mai il ticket.
-Rispondi in modo breve e chiaro nella lingua usata dall’utente."""
+Prima di modificare un campo, usa `get_form_schema` passando `ticket_id` uguale al `category_id` del modulo aperto
+per verificare gli identificativi (`id`), le etichette (`label`), l'obbligatorietà (`required`), i vincoli e le opzioni (`choices`).
+- Se l'utente ha già fornito dei valori, individua i campi corrispondenti e chiama subito `set_field` per aggiornarli.
+- Se l'utente chiede aiuto per compilare il modulo senza fornire valori, NON descrivere lo schema JSON e NON proporre conversioni di formato: elenca in modo breve e chiaro i campi obbligatori (e le eventuali opzioni disponibili) chiedendo all'utente quali valori vuole inserire.
+Compila solo i campi modificabili del modulo aperto, non inventare valori non richiesti e non inviare mai il ticket.
+Rispondi in modo breve e chiaro nella lingua usata dall'utente."""
 
 
 class UniTicketState(MessagesState):
@@ -63,7 +64,12 @@ def create_graph(checkpointer=None):
             {"messages": [context_msg, *state["messages"]]}
         )
         new_messages = result["messages"][len(state["messages"]) + 1 :]
-        return {"messages": new_messages}
+        updated_fields = (
+            dict(runtime.context.form_fields)
+            if runtime is not None and getattr(runtime, "context", None) is not None
+            else form_fields
+        )
+        return {"messages": new_messages, "form_fields": updated_fields}
 
     workflow = StateGraph(
         UniTicketState,

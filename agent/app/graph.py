@@ -6,6 +6,7 @@ from typing_extensions import TypedDict
 from langchain.agents import AgentState, create_agent
 from langchain_core.messages import SystemMessage
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 
 from .client.context import ConversationContext
 
@@ -61,12 +62,25 @@ def create_graph(checkpointer=None):
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
     )
 
-    async def form_filler_node(state: GraphState):
+    async def triage_node(state: GraphState, runtime: Runtime[ConversationContext]):
+        context_msg = SystemMessage(
+            content=f"Utente corrente: {runtime.context.user}."
+        )
+
+        result = await triage_agent.ainvoke(
+            {"messages": [context_msg, *state["messages"]]}
+        )
+        new_messages = result["messages"][len(state["messages"]) + 1:]
+        return {"messages": new_messages}
+
+    async def form_filler_node(state: GraphState, runtime: Runtime[ConversationContext]):
+        user = runtime.context.user
         category_id = state.get("category_id")
         form_fields = state.get("form_fields") or {}
 
         context_msg = SystemMessage(
             content=(
+                f"Utente corrente: {user}. "
                 f"Modulo attualmente aperto (category_id): {category_id}. "
                 f"Valori già compilati (form_fields): {form_fields}."
             )
@@ -82,7 +96,7 @@ def create_graph(checkpointer=None):
         # Same problem as before...
         #context_schema=ConversationContext
         )
-    workflow.add_node("triage_agent", triage_agent)
+    workflow.add_node("triage_agent", triage_node)
     workflow.add_node("form_filler_agent", form_filler_node)
 
     workflow.add_conditional_edges(

@@ -6,6 +6,13 @@ import httpx
 from .api import Catalog, FormSchema, FormValidationResult, Structure, UniTicketAPI
 from pydantic import TypeAdapter
 
+from .api import (
+    Catalog,
+    FormSchema,
+    Structure,
+    UniTicketAPI,
+)
+
 
 class UniTicketClient(UniTicketAPI):
     # https://pydantic.dev/docs/validation/latest/concepts/type_adapter/

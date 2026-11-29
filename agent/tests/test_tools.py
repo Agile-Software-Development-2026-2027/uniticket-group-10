@@ -4,10 +4,12 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage
+from types import SimpleNamespace
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.types import Command
 
 from app import tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
@@ -65,7 +67,8 @@ def run_decision(graph, catalog, candidate_ids):
     return json.loads(state["messages"][-1].content)
 
 
-def run_set_field(graph, client, field_id, value, category_id=10, form_fields=None):
+def run_set_field(client, field_id, value, category_id=10,
+                  form_fields=None, state_form_fields=None):
     context = ConversationContext(
         uniticket=client,
         user=UserContext(
@@ -78,18 +81,31 @@ def run_set_field(graph, client, field_id, value, category_id=10, form_fields=No
         category_id=category_id,
         form_fields=form_fields if form_fields is not None else {},
     )
-    call = {
-        "name": "set_field",
-        "args": {"field_id": field_id, "value": value},
-        "id": "call-set-field",
-        "type": "tool_call",
-    }
-    state = asyncio.run(graph.ainvoke(
-        {"messages": [AIMessage(content="", tool_calls=[call])]},
-        context=context,
-    ))
-    return json.loads(state["messages"][-1].content), context
 
+    runtime = SimpleNamespace(
+        context=context,
+        state={"form_fields": state_form_fields or {}},
+        tool_call_id="call-set-field",
+    )
+
+    result = asyncio.run(
+        tools.set_field.coroutine(field_id, value, runtime)
+    )
+
+    return result, context
+
+def get_set_field_result(state):
+    tool_message = next(
+        message
+        for message in reversed(state["messages"])
+        if isinstance(message, ToolMessage)
+        and message.tool_call_id == "call-set-field"
+    )
+
+    try:
+        return json.loads(tool_message.content)
+    except (json.JSONDecodeError, TypeError):
+        return None
 
 def make_field(
     field_id: str,
@@ -148,7 +164,7 @@ def test_the_agent_uses_the_catalog_from_each_run_context(decision_graph):
     assert [category["id"] for category in second["categories"]] == [2]
 
 
-def test_set_field_updates_valid_field_in_opened_form(set_field_graph):
+def test_set_field_updates_valid_field_in_opened_form():
     client = AsyncMock(spec=UniTicketAPI)
     client.get_form_schema.return_value = FormSchema(
         category_id=10,
@@ -156,19 +172,19 @@ def test_set_field_updates_valid_field_in_opened_form(set_field_graph):
         fields=[make_field("email")],
     )
 
-    result, context = run_set_field(set_field_graph, client, "email", "mario@unical.it", category_id=10)
+    result, context = run_set_field(
+        client, "email", "mario@unical.it", category_id=10
+    )
 
-    assert result == {
-        "ok": True,
-        "category_id": 10,
-        "field_id": "email",
-        "value": "mario@unical.it",
-    }
-    assert context.form_fields == {"email": "mario@unical.it"}
+    assert isinstance(result, Command)
+    assert result.update["form_fields"] == {"email": "mario@unical.it"}
+    assert result.update["messages"][0].content == "Form fields successfully updated."
+    assert result.update["messages"][0].tool_call_id == "call-set-field"
+
     client.get_form_schema.assert_awaited_once_with(10)
 
 
-def test_set_field_rejects_field_not_in_opened_form(set_field_graph):
+def test_set_field_rejects_field_not_in_opened_form():
     client = AsyncMock(spec=UniTicketAPI)
     client.get_form_schema.return_value = FormSchema(
         category_id=10,
@@ -176,43 +192,65 @@ def test_set_field_rejects_field_not_in_opened_form(set_field_graph):
         fields=[make_field("email")],
     )
 
-    result, context = run_set_field(set_field_graph, client, "campo_inesistente", "valore", category_id=10)
+    result, context = run_set_field(
+        client, "campo_inesistente", "valore", category_id=10
+    )
 
     assert result["ok"] is False
     assert "campo_inesistente" in result["error"]
+    assert result["available_fields"][0]["id"] == "email"
     assert context.form_fields == {}
 
+    client.get_form_schema.assert_awaited_once_with(10)
 
-def test_set_field_rejects_disabled_field(set_field_graph):
+
+def test_set_field_rejects_disabled_field():
     client = AsyncMock(spec=UniTicketAPI)
     client.get_form_schema.return_value = FormSchema(
         category_id=10,
         module_id=1,
-        fields=[make_field("matricola", label="Matricola", field_type="text", disabled=True)],
+        fields=[
+            make_field(
+                "matricola",
+                label="Matricola",
+                field_type="text",
+                disabled=True,
+            )
+        ],
     )
 
-    result, context = run_set_field(set_field_graph, client, "matricola", "123456", category_id=10)
+    result, context = run_set_field(
+        client, "matricola", "123456", category_id=10
+    )
 
     assert result["ok"] is False
     assert "matricola" in result["error"]
+    assert result["available_fields"] == []
     assert context.form_fields == {}
 
+    client.get_form_schema.assert_awaited_once_with(10)
 
-def test_set_field_returns_error_when_no_form_is_open(set_field_graph):
+
+def test_set_field_returns_error_when_no_form_is_open():
     client = AsyncMock(spec=UniTicketAPI)
 
-    result, _ = run_set_field(set_field_graph, client, "email", "mario@unical.it", category_id=None)
+    result, _ = run_set_field(
+        client, "email", "mario@unical.it", category_id=None
+    )
 
     assert result["ok"] is False
     assert "Nessun form" in result["error"]
     client.get_form_schema.assert_not_called()
 
 
-def test_set_field_handles_http_error(set_field_graph):
+def test_set_field_handles_http_error():
     client = AsyncMock(spec=UniTicketAPI)
     client.get_form_schema.side_effect = httpx.ConnectError("offline")
 
-    result, _ = run_set_field(set_field_graph, client, "email", "mario@unical.it", category_id=10)
+    result, _ = run_set_field(
+        client, "email", "mario@unical.it", category_id=10
+    )
 
     assert result["ok"] is False
     assert "comunicazione" in result["error"]
+    client.get_form_schema.assert_awaited_once_with(10)

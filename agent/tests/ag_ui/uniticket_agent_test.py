@@ -4,11 +4,12 @@ from unittest.mock import Mock, patch
 from ag_ui.core import EventType, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from ag_ui_langgraph import LangGraphAgent
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 
 from app.ag_ui.agent import UniTicketAgent
 from app.client.api import UniTicketAPI
 from app.client.context import UserContext, ConversationContext
-
+from app.graph import synchronization_node
 
 def make_graph():
     builder = StateGraph(dict)
@@ -78,7 +79,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(received, [finished])
 
-    async def test_run_syncs_opened_form_state_into_runtime_context(self):
+    async def test_synchronization_node_syncs_opened_form_runtime_context_into_state(self):
         context = ConversationContext(
             uniticket=Mock(spec=UniTicketAPI),
             user=UserContext(
@@ -87,23 +88,15 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 email="ciccio.pasticcio@unical.it",
                 identifier=676767,
                 is_employee=True,
-            ))
-        request_agent = self.agent.for_request(context)
-        input_data = RunAgentInput(
-            thread_id="thread-1",
-            run_id="run-1",
-            messages=[],
-            state={"category_id": "12", "form_fields": {"subject": "Test"}},
-            tools=[],
-            context=[],
-            forwarded_props={},
+            ),
+            category_id=12,
+            form_fields={"subject": "Test"},
         )
 
-        async def events(agent, input):
-            yield RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id="thread-1", run_id="run-1")
+        result = synchronization_node(
+            state={"category_id": "", "form_fields": {}},
+            runtime=Runtime(context=context),
+        )
 
-        with patch.object(LangGraphAgent, "run", events):
-            _ = [event async for event in request_agent.run(input_data)]
-
-        self.assertEqual(context.category_id, 12)
-        self.assertEqual(context.form_fields, {"subject": "Test"})
+        self.assertEqual(result["category_id"], 12)
+        self.assertEqual(result["form_fields"], {"subject": "Test"})

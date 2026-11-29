@@ -1,10 +1,11 @@
 """Grafo condiviso da FastAPI e test: routing tra agente di triage e sub-agente form-filler."""
 
-from typing import Any
+from typing import Annotated, Any
+from typing_extensions import TypedDict
 
-from langchain.agents import create_agent
+from langchain.agents import AgentState, create_agent
 from langchain_core.messages import SystemMessage
-from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.graph import END, START, StateGraph
 
 from .client.context import ConversationContext
 
@@ -25,12 +26,23 @@ valori non richiesti e non inviare mai il ticket.
 Rispondi in modo breve e chiaro nella lingua usata dall’utente."""
 
 
-class UniTicketState(MessagesState):
-    category_id: int | None = None
-    form_fields: dict[str, Any] = {}
+def _uniticket_state_reducer(
+    current: dict[str, Any],
+    update: dict[str, Any],
+) -> dict[str, Any]:
+    return {**current, **update}
 
+class UniTicketState(TypedDict, total=False):
+    category_id: int | None
+    form_fields: Annotated[
+        dict[str, Any],
+        _uniticket_state_reducer,
+    ]
 
-def route_to_agent(state: UniTicketState) -> str:
+class GraphState(AgentState, UniTicketState):
+    pass
+
+def route_to_agent(state: GraphState) -> str:
     category_id = state.get("category_id")
     if category_id is not None and not isinstance(category_id, bool) and category_id != "":
         return "form_filler_agent"
@@ -49,13 +61,13 @@ def create_graph(checkpointer=None):
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
     )
 
-    async def form_filler_node(state: UniTicketState):
+    async def form_filler_node(state: GraphState):
         category_id = state.get("category_id")
         form_fields = state.get("form_fields") or {}
 
         context_msg = SystemMessage(
             content=(
-                f"Modulo attualmente aperto: category_id={category_id}. "
+                f"Modulo attualmente aperto (category_id): {category_id}. "
                 f"Valori già compilati (form_fields): {form_fields}."
             )
         )
@@ -66,7 +78,7 @@ def create_graph(checkpointer=None):
         return {"messages": new_messages}
 
     workflow = StateGraph(
-        UniTicketState,
+        GraphState,
         # Same problem as before...
         #context_schema=ConversationContext
         )

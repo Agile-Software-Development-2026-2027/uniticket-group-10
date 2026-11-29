@@ -42,7 +42,6 @@ class UniTicketClient(UniTicketAPI):
         response.raise_for_status()
         return self._structure_adapter.validate_python(response.json())
 
-
     async def get_ticket_categories(self) -> list[Catalog]:
         response = await self._client.get("assistant/categories/")
         response.raise_for_status()

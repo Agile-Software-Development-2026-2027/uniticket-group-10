@@ -1,7 +1,6 @@
 import logging
-from typing import Any
 
-from ag_ui.core import EventType, RunAgentInput, RunErrorEvent, StateSnapshotEvent
+from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
 from ag_ui_langgraph import LangGraphAgent
 
 from ..client.context import ConversationContext
@@ -16,23 +15,9 @@ ALLOWED_EVENTS = {
     EventType.TOOL_CALL_START,
     EventType.TOOL_CALL_END,
     EventType.TOOL_CALL_RESULT,
-    EventType.STATE_SNAPSHOT,
 }
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_category_id(state: Any) -> int | None:
-    if not isinstance(state, dict):
-        return None
-    raw = state.get("category_id")
-    if raw in (None, "") or isinstance(raw, bool):
-        return None
-    try:
-        parsed = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None
 
 
 class SaferAgent(LangGraphAgent):
@@ -78,30 +63,3 @@ class UniTicketAgent(SaferAgent):
         options = super().get_stream_kwargs(**kwargs)
         options["context"] = self._runtime_context
         return options
-
-    async def run(self, input: RunAgentInput):
-        if self._runtime_context is not None and isinstance(input.state, dict):
-            self._runtime_context.category_id = _parse_category_id(input.state)
-
-            raw_fields = input.state.get("form_fields")
-            if isinstance(raw_fields, dict):
-                self._runtime_context.form_fields = dict(raw_fields)
-
-        async for event in super().run(input):
-            yield event
-
-        if (
-            self._runtime_context is not None
-            and (
-                self._runtime_context.category_id is not None
-                or self._runtime_context.form_fields
-            )
-            and (self.allow_events is None or EventType.STATE_SNAPSHOT in self.allow_events)
-        ):
-            yield StateSnapshotEvent(
-                type=EventType.STATE_SNAPSHOT,
-                snapshot={
-                    "category_id": self._runtime_context.category_id,
-                    "form_fields": dict(self._runtime_context.form_fields),
-                },
-            )

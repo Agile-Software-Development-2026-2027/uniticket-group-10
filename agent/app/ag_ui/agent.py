@@ -2,6 +2,7 @@ import logging
 
 from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
 from ag_ui_langgraph import LangGraphAgent
+from langchain_core.messages import HumanMessage
 
 from ..client.context import ConversationContext
 
@@ -30,7 +31,17 @@ class SaferAgent(LangGraphAgent):
         agent.allow_events = self.allow_events
         return agent
 
+    def langgraph_default_merge_state(self, state, messages, input):
+        # dal client accettiamo come nuovi solo i messaggi dell'utente: senza questo si potrebbe
+        # mandare un messaggio finto di sistema o dell'assistente e saltare il guardrail
+        known = {message.id for message in state.get("messages", [])}
+        messages = [message for message in messages if message.id in known or isinstance(message, HumanMessage)]
+        return super().langgraph_default_merge_state(state, messages, input)
+
     async def run(self, input: RunAgentInput):
+        # questi campi li manda il client e dicono all'adapter da quale nodo ripartire:
+        # li svuotiamo, altrimenti con nodeName si potrebbe saltare il guardrail
+        input = input.model_copy(update={"forwarded_props": {}, "resume": None})
         async for event in super().run(input):
             if self.allow_events is not None and event.type not in self.allow_events:
                 continue

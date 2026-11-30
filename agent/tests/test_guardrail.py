@@ -1,22 +1,8 @@
 import logging
 
-from app.guardrail import GuardModel, Verdict, judge
+from app.guardrail import Verdict, judge
 from app.guardrail.rules import BLOCK_FROM
-
-
-class FixedScores(GuardModel):
-    """Modello finto: dà sempre le stesse stime, oppure solleva l'errore che riceve."""
-
-    def __init__(self, estimates=None, error=None):
-        self.estimates = estimates
-        self.error = error
-        self.received = None
-
-    def scores(self, text):
-        self.received = text
-        if self.error:
-            raise self.error
-        return self.estimates
+from helpers import FixedScores
 
 
 def test_a_message_below_the_threshold_on_every_case_is_allowed():

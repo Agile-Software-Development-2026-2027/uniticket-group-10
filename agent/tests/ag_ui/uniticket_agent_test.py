@@ -19,6 +19,7 @@ from app.client.api import UniTicketAPI
 from app.client.context import UserContext, ConversationContext
 from app.graph import synchronization_node
 
+
 def make_graph():
     builder = StateGraph(dict)
     builder.add_node("respond", lambda state: {})
@@ -129,3 +130,109 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["category_id"], 12)
         self.assertEqual(result["form_fields"], {"subject": "Test"})
+
+    async def test_create_graph_propagates_context_and_preserves_user_fields(self):
+        uniticket = AsyncMock(spec=UniTicketAPI)
+        uniticket.get_form_schema.return_value = SimpleNamespace(
+            fields=[
+                SimpleNamespace(id="subject", disabled=False, label="Oggetto", type="text", required=True),
+                SimpleNamespace(id="notes", disabled=False, label="Note", type="text", required=False),
+            ]
+        )
+        ctx = make_conversation_context(uniticket=uniticket)
+        ctx.category_id = 12
+        ctx.form_fields = {"notes": "Nota utente"}
+
+        with patch.object(graph_module, "llm", FakeFormFillerModel()):
+            compiled = graph_module.create_graph()
+
+        result = await compiled.ainvoke(
+            {
+                "messages": [HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")],
+            },
+            context=ctx,
+        )
+
+        uniticket.get_form_schema.assert_awaited_once_with(12)
+        self.assertEqual(result["category_id"], 12)
+        self.assertEqual(
+            result["form_fields"],
+            {"subject": "Acquisto cavi HDMI", "notes": "Nota utente"},
+        )
+
+    def test_form_fields_sync_updates_clears_and_resets_without_invoking_llm(self):
+        thread_id = str(uuid4())
+        captured = []
+
+        def fake_for_request(ctx):
+            captured.append(ctx)
+            fake = MagicMock()
+
+            async def fake_run(input_data):
+                yield RunFinishedEvent(
+                    type=EventType.RUN_FINISHED,
+                    thread_id=input_data.thread_id,
+                    run_id=input_data.run_id,
+                )
+
+            fake.run = fake_run
+            return fake
+
+        mock_client = AsyncMock(spec=UniTicketAPI)
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.__aexit__.return_value = None
+
+        with (
+            patch.object(main, "UniTicketClient", return_value=mock_client),
+            patch.object(main.agent, "for_request", side_effect=fake_for_request),
+            patch.object(main.agent.graph, "ainvoke", side_effect=AssertionError("LLM should not run")),
+        ):
+            client = TestClient(main.app)
+            headers = {"Cookie": "sessionid=test"}
+
+            res = client.post(
+                "/form-fields",
+                json={"threadId": thread_id, "category_id": 12, "field_id": "subject", "value": "Ciao"},
+                headers=headers,
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["form_fields"], {"subject": "Ciao"})
+
+            cleared = client.post(
+                "/form-fields",
+                json={"threadId": thread_id, "category_id": 12, "field_id": "subject", "value": ""},
+                headers=headers,
+            )
+            self.assertEqual(cleared.json()["form_fields"], {"subject": ""})
+
+            conv = client.post(
+                "/conversation",
+                json={
+                    "threadId": thread_id,
+                    "runId": str(uuid4()),
+                    "messages": [{"id": "m1", "role": "user", "content": "Aiuto"}],
+                    "tools": [],
+                    "context": [],
+                    "state": {},
+                    "forwardedProps": {},
+                    "category_id": 12,
+                    "user": {
+                        "first_name": "Mario",
+                        "last_name": "Rossi",
+                        "email": "mario@unical.it",
+                        "identifier": 1,
+                        "is_employee": False,
+                    },
+                },
+                headers=headers,
+            )
+            self.assertEqual(conv.status_code, 200)
+            self.assertEqual(captured[0].category_id, 12)
+            self.assertEqual(captured[0].form_fields, {"subject": ""})
+
+            switched = client.post(
+                "/form-fields",
+                json={"threadId": thread_id, "category_id": 99, "field_id": "notes", "value": "Altro"},
+                headers=headers,
+            )
+            self.assertEqual(switched.json(), {"ok": True, "category_id": 99, "form_fields": {"notes": "Altro"}})

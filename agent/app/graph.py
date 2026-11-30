@@ -1,6 +1,6 @@
 """Grafo condiviso da FastAPI e test: routing tra agente di triage e sub-agente form-filler."""
 
-from typing import Annotated, Any
+from typing import Any
 from typing_extensions import TypedDict
 
 from langchain.agents import AgentState, create_agent
@@ -25,18 +25,22 @@ per verificare gli identificativi (id), le etichette (label), l'obbligatorietà 
 Compila solo i campi modificabili del modulo aperto, non inventare valori non richiesti e non inviare mai il ticket.
 Rispondi in modo breve e chiaro nella lingua usata dall'utente."""
 
+
 class UniTicketState(TypedDict, total=False):
     category_id: int | None
     form_fields: dict[str, Any]
 
+
 class GraphState(AgentState, UniTicketState):
     pass
+
 
 def route_to_agent(state: GraphState) -> str:
     category_id = state.get("category_id")
     if category_id is not None and not isinstance(category_id, bool) and category_id != "":
         return "form_filler_agent"
     return "triage_agent"
+
 
 def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
     category_id = runtime.context.category_id
@@ -46,16 +50,17 @@ def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext
     # Clear form fields if we have switched ticket.
     if category_id != previous_category_id:
         return {
-            "category_id" : category_id,
-            "form_fields" : form_fields,
+            "category_id": category_id,
+            "form_fields": form_fields,
         }
 
     # Update form fields taking into account user provided ones.
     previous_form_fields = state.get("form_fields") or {}
 
     return {
-        "form_fields" : previous_form_fields | form_fields,
+        "form_fields": previous_form_fields | form_fields,
     }
+
 
 def create_graph(checkpointer=None):
     triage_agent = create_agent(
@@ -77,7 +82,8 @@ def create_graph(checkpointer=None):
         )
 
         result = await triage_agent.ainvoke(
-            {"messages": [context_msg, *state["messages"]]}
+            {"messages": [context_msg, *state["messages"]]},
+            context=runtime.context,
         )
         new_messages = result["messages"][len(state["messages"]) + 1:]
         return {"messages": new_messages}
@@ -98,15 +104,14 @@ def create_graph(checkpointer=None):
             {"messages": [context_msg, *state["messages"]]},
             context=runtime.context,
         )
-        new_messages = result["messages"][len(state["messages"]) + 1 :]
+        new_messages = result["messages"][len(state["messages"]) + 1:]
         return {"messages": new_messages}
 
     workflow = StateGraph(
         GraphState,
-        # Same problem as before...
-        #context_schema=ConversationContext
-        )
-    
+        context_schema=ConversationContext,
+    )
+
     workflow.add_node("state_sync", synchronization_node)
     workflow.add_node("triage_agent", triage_node)
     workflow.add_node("form_filler_agent", form_filler_node)

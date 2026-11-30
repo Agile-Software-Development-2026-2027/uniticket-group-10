@@ -1,9 +1,9 @@
 import logging
 
-from ag_ui_langgraph import LangGraphAgent
 from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
+from ag_ui_langgraph import LangGraphAgent
 
-from ..client.context import UserContext
+from ..client.context import ConversationContext
 
 ALLOWED_EVENTS = {
     EventType.RUN_STARTED,
@@ -18,6 +18,7 @@ ALLOWED_EVENTS = {
 }
 
 logger = logging.getLogger(__name__)
+
 
 class SaferAgent(LangGraphAgent):
     def __init__(self, *, allow_events: set[EventType] | None = ALLOWED_EVENTS, **kwargs):
@@ -39,14 +40,11 @@ class SaferAgent(LangGraphAgent):
             else:
                 yield event
 
-# Propone "configurable" per passare il contesto https://github.com/CopilotKit/CopilotKit/issues/3177#issuecomment-5360877173
-# poi si rimangia la parola... e dice di aprire una nuova issue. In ogni caso la documentazione è fatta male.
-# Configurable sembra servire per altre robe che non ho ancora capito, non è compito suo ricevere roba del RuntimeContext...
-# Alla fine ho usato questo approccio: https://github.com/CopilotKit/CopilotKit/issues/2646#issuecomment-3965644665 
+
 class UniTicketAgent(SaferAgent):
-    _runtime_context: UserContext = None
-    
-    def for_request(self, context: UserContext) -> "UniTicketAgent":
+    _runtime_context: ConversationContext | None = None
+
+    def for_request(self, context: ConversationContext) -> "UniTicketAgent":
         """Crea una nuova istanza dell'agente con il contesto runtime nuovo."""
         agent = self.clone()
         if agent is self:
@@ -54,7 +52,7 @@ class UniTicketAgent(SaferAgent):
 
         if context is self._runtime_context:
             raise ValueError("Runtime context must be a new instance")
-            
+
         agent._runtime_context = context
         return agent
 

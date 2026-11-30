@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readTicketResult } from "../src/components/tools/ticket-suggestions.tsx";
-import { readFieldValue } from "../src/django/use-ticket-form.ts";
+import {
+  FIELD_UPDATE_EVENT,
+  readFieldValue,
+  reduceFieldUpdate,
+} from "../src/django/use-ticket-form.ts";
 import { createI18n } from "../src/i18n/index.tsx";
 
 test("unsupported languages fall back to English", () => {
@@ -45,7 +49,7 @@ test("ticket results reject malformed data and unsafe URLs", () => {
     assert.equal(readTicketResult(result), null);
 });
 
-test("readFieldValue handles text, cleared values, checkboxes, and multi-selects", () => {
+test("readFieldValue and FIELD_UPDATE_EVENT handle edits, cleared values, and category resets", () => {
   class FakeInput {
     constructor(props) {
       Object.assign(this, props);
@@ -70,4 +74,31 @@ test("readFieldValue handles text, cleared values, checkboxes, and multi-selects
 
   const multi = new FakeSelect({ multiple: true, selectedOptions: [{ value: "1" }, { value: "2" }] });
   assert.deepEqual(readFieldValue(multi, emptyRoot), ["1", "2"]);
+
+  const target = new EventTarget();
+  let syncState = { category_id: 12, form_fields: {} };
+  target.addEventListener(FIELD_UPDATE_EVENT, (event) => {
+    syncState = reduceFieldUpdate(syncState, event.detail);
+  });
+
+  target.dispatchEvent(
+    new CustomEvent(FIELD_UPDATE_EVENT, {
+      detail: { category_id: 12, field_id: "subject", value: "Richiesta" },
+    }),
+  );
+  assert.deepEqual(syncState, { category_id: 12, form_fields: { subject: "Richiesta" } });
+
+  target.dispatchEvent(
+    new CustomEvent(FIELD_UPDATE_EVENT, {
+      detail: { category_id: 12, field_id: "subject", value: "" },
+    }),
+  );
+  assert.deepEqual(syncState, { category_id: 12, form_fields: { subject: "" } });
+
+  target.dispatchEvent(
+    new CustomEvent(FIELD_UPDATE_EVENT, {
+      detail: { category_id: 99, field_id: null, value: null, reset: true },
+    }),
+  );
+  assert.deepEqual(syncState, { category_id: 99, form_fields: {} });
 });

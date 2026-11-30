@@ -11,6 +11,11 @@ export type FieldUpdateDetail = {
   reset?: boolean;
 };
 
+export type FormSyncState = {
+  category_id: number | null;
+  form_fields: Record<string, unknown>;
+};
+
 type Detail = {
   target?: HTMLElement;
   elt?: HTMLElement;
@@ -38,6 +43,26 @@ export function readFieldValue(el: FieldElement, root: ParentNode): unknown {
   return el.value;
 }
 
+export function reduceFieldUpdate(state: FormSyncState, detail: FieldUpdateDetail): FormSyncState {
+  const switched =
+    Boolean(detail.reset) ||
+    detail.category_id === null ||
+    detail.category_id !== state.category_id;
+  const baseFields = switched ? {} : state.form_fields;
+
+  if (detail.category_id !== null && detail.field_id) {
+    return {
+      category_id: detail.category_id,
+      form_fields: { ...baseFields, [detail.field_id]: detail.value },
+    };
+  }
+
+  return {
+    category_id: detail.category_id,
+    form_fields: baseFields,
+  };
+}
+
 export function useTicketForm() {
   const [selectedCategory, select] = useState("");
   const [formFields, setFormFields] = useState<Record<string, unknown>>({});
@@ -49,11 +74,17 @@ export function useTicketForm() {
     registerTicketSwap();
     let request: XMLHttpRequest | undefined;
     let disposed = false;
-    let currentCategory: number | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let formState: FormSyncState = { category_id: null, form_fields: {} };
 
     const emit = (detail: FieldUpdateDetail) =>
       document.dispatchEvent(new CustomEvent<FieldUpdateDetail>(FIELD_UPDATE_EVENT, { detail }));
+
+    const onFieldUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
+      if (!detail) return;
+      formState = reduceFieldUpdate(formState, detail);
+      setFormFields(formState.form_fields);
+    };
 
     const loaded = (event?: Event) => {
       const page = document.getElementById("assistant-page-content");
@@ -78,10 +109,7 @@ export function useTicketForm() {
           : null;
       select(rawCategory);
 
-      if (nextCategory !== currentCategory) {
-        clearTimeout(timer);
-        currentCategory = nextCategory;
-        setFormFields({});
+      if (nextCategory !== formState.category_id) {
         emit({ category_id: nextCategory, field_id: null, value: null, reset: true });
       }
     };
@@ -105,20 +133,11 @@ export function useTicketForm() {
       const fieldId = (target.name || target.id || "").trim();
       if (!fieldId || fieldId === "csrfmiddlewaretoken") return;
 
-      const value = readFieldValue(target, page);
-      setFormFields((prev) => ({ ...prev, [fieldId]: value }));
-
-      clearTimeout(timer);
-      const detail: FieldUpdateDetail = {
-        category_id: currentCategory,
+      emit({
+        category_id: formState.category_id,
         field_id: fieldId,
-        value,
-      };
-      if (event.type === "input") {
-        timer = setTimeout(() => emit(detail), 250);
-      } else {
-        emit(detail);
-      }
+        value: readFieldValue(target, page),
+      });
     };
 
     const finished = (event: Event) => {
@@ -140,6 +159,7 @@ export function useTicketForm() {
     };
 
     const events: Record<string, EventListener> = {
+      [FIELD_UPDATE_EVENT]: onFieldUpdate,
       "htmx:afterSwap": loaded,
       "htmx:historyRestore": loaded,
       "htmx:beforeSend": start,
@@ -154,7 +174,6 @@ export function useTicketForm() {
 
     return () => {
       disposed = true;
-      clearTimeout(timer);
       Object.entries(events).forEach(([name, handler]) =>
         document.removeEventListener(name, handler),
       );

@@ -6,7 +6,9 @@ from typing import Annotated, Any
 import httpx
 from pydantic import Field
 from langchain_core.tools import tool
+from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
+from langgraph.types import Command
 
 from .client.context import ConversationContext
 from .decision import decide_with
@@ -219,14 +221,25 @@ async def set_field(
             ],
         }
 
-    runtime.context.form_fields[normalized_field_id] = value
+    current_fields = runtime.state.get("form_fields") or {}
 
-    return {
-        "ok": True,
-        "category_id": category_id,
-        "field_id": normalized_field_id,
-        "value": value,
-    }
+    # Prevent the agent from overwriting user filled values.
+    updated_fields = current_fields | {
+        normalized_field_id : value,
+    } | runtime.context.form_fields
+
+
+    return Command(
+        update={
+            "form_fields": updated_fields,
+            "messages": [
+                ToolMessage(
+                    content="Form fields successfully updated.",
+                    tool_call_id=runtime.tool_call_id,
+                )
+            ],
+        }
+    )
 
 
 triage_tools = [get_structures, search_ticket_categories, get_form_schema, suggest_tickets, validate_form]

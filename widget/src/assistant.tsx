@@ -152,15 +152,16 @@ function ActiveAssistantSession({
         url,
         fetch: async (input, init) => {
           const body = JSON.parse(String(init?.body ?? "{}"));
-          const selectedForm = selectedCategoryRef.current;
+          const categoryId = selectedCategoryRef.current;
 
           return request(input, {
             ...init,
             body: JSON.stringify({
               ...body,
-              ...(selectedForm !== null &&
-                selectedForm !== "" &&
-                Number.isFinite(Number(selectedForm)) && { selected_form: Number(selectedForm) }),
+              ...(categoryId !== null &&
+                categoryId !== "" &&
+                Number.isFinite(Number(categoryId)) &&
+                { category_id: Number(categoryId) }),
             }),
           });
         },

@@ -1,5 +1,4 @@
 import logging
-from typing import Any
 
 from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
 from ag_ui_langgraph import LangGraphAgent
@@ -19,19 +18,6 @@ ALLOWED_EVENTS = {
 }
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_category_id(state: Any) -> int | None:
-    if not isinstance(state, dict):
-        return None
-    raw = state.get("category_id")
-    if raw in (None, "") or isinstance(raw, bool):
-        return None
-    try:
-        parsed = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None
 
 
 class SaferAgent(LangGraphAgent):
@@ -77,25 +63,3 @@ class UniTicketAgent(SaferAgent):
         options = super().get_stream_kwargs(**kwargs)
         options["context"] = self._runtime_context
         return options
-
-    async def run(self, input: RunAgentInput):
-        if self._runtime_context is not None:
-            if input.state is None:
-                input.state = {}
-
-            if isinstance(input.state, dict):
-                if "category_id" in input.state:
-                    next_category = _parse_category_id(input.state)
-                    if next_category != self._runtime_context.category_id:
-                        self._runtime_context.form_fields = {}
-                    self._runtime_context.category_id = next_category
-
-                raw_fields = input.state.get("form_fields")
-                if isinstance(raw_fields, dict):
-                    self._runtime_context.form_fields.update(raw_fields)
-
-                input.state["category_id"] = self._runtime_context.category_id
-                input.state["form_fields"] = dict(self._runtime_context.form_fields)
-
-        async for event in super().run(input):
-            yield event

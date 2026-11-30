@@ -155,10 +155,14 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         uniticket.get_form_schema.assert_awaited_once_with(12)
         self.assertEqual(result["category_id"], 12)
-        self.assertEqual(
-            result["form_fields"],
-            {"subject": "Acquisto cavi HDMI", "notes": "Nota utente"},
+        self.assertEqual(result["form_fields"], {"notes": "Nota utente"})
+        self.assertTrue(
+            any(
+                isinstance(msg, ToolMessage) and "Form fields successfully updated." in msg.content
+                for msg in result["messages"]
+            )
         )
+        self.assertEqual(result["messages"][-1].content, "Campo compilato.")
 
     def test_form_fields_sync_updates_clears_and_resets_without_invoking_llm(self):
         thread_id = str(uuid4())
@@ -178,7 +182,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             fake.run = fake_run
             return fake
 
-        mock_client = AsyncMock(spec=UniTicketAPI)
+        mock_client = AsyncMock()
         mock_client.__aenter__.return_value = mock_client
         mock_client.__aexit__.return_value = None
 

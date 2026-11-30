@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { applyFieldValue, readSetFieldResult } from "../src/components/tools/set-field.tsx";
 import { readTicketResult } from "../src/components/tools/ticket-suggestions.tsx";
 import { readFieldValue } from "../src/django/use-ticket-form.ts";
 import { createI18n } from "../src/i18n/index.tsx";
@@ -70,4 +71,68 @@ test("readFieldValue handles text, cleared values, checkboxes, and multi-selects
 
   const multi = new FakeSelect({ multiple: true, selectedOptions: [{ value: "1" }, { value: "2" }] });
   assert.deepEqual(readFieldValue(multi, emptyRoot), ["1", "2"]);
+});
+
+test("readSetFieldResult and applyFieldValue update valid fields and ignore invalid ones", () => {
+  assert.deepEqual(
+    readSetFieldResult(JSON.stringify({ ok: true, field_id: "subject", value: "Test" })),
+    { ok: true, field_id: "subject", value: "Test" },
+  );
+  assert.equal(readSetFieldResult({ ok: false, field_id: "subject", error: "invalid" }), null);
+  assert.equal(readSetFieldResult("Form fields successfully updated."), null);
+
+  class FakeControl {
+    constructor(props) {
+      this.events = [];
+      Object.assign(this, props);
+    }
+    dispatchEvent(event) {
+      this.events.push(event.type);
+      return true;
+    }
+  }
+  class FakeInput extends FakeControl {}
+  class FakeTextArea extends FakeControl {}
+  class FakeSelect extends FakeControl {}
+
+  globalThis.HTMLInputElement = FakeInput;
+  globalThis.HTMLTextAreaElement = FakeTextArea;
+  globalThis.HTMLSelectElement = FakeSelect;
+  globalThis.Event = class {
+    constructor(type, init) {
+      this.type = type;
+      Object.assign(this, init);
+    }
+  };
+
+  const subject = new FakeInput({ name: "subject", type: "text", value: "" });
+  const category = new FakeSelect({
+    name: "category",
+    multiple: false,
+    value: "",
+    options: [{ value: "it" }, { value: "lab" }],
+  });
+  const tagsA = new FakeInput({ name: "tags", type: "checkbox", value: "a", checked: false });
+  const tagsB = new FakeInput({ name: "tags", type: "checkbox", value: "b", checked: true });
+  const attachment = new FakeInput({ name: "attachment", type: "file", value: "" });
+  const container = {
+    querySelectorAll: () => [subject, category, tagsA, tagsB, attachment],
+  };
+
+  assert.equal(applyFieldValue("subject", "Cavi HDMI", container), true);
+  assert.equal(subject.value, "Cavi HDMI");
+  assert.deepEqual(subject.events, ["change"]);
+
+  assert.equal(applyFieldValue("category", "it", container), true);
+  assert.equal(category.value, "it");
+
+  assert.equal(applyFieldValue("tags", ["a"], container), true);
+  assert.equal(tagsA.checked, true);
+  assert.equal(tagsB.checked, false);
+
+  assert.equal(applyFieldValue("unknown_field", "x", container), false);
+  assert.equal(applyFieldValue("csrfmiddlewaretoken", "x", container), false);
+  assert.equal(applyFieldValue("attachment", "file.pdf", container), false);
+  assert.equal(applyFieldValue("subject", { invalid: true }, container), false);
+  assert.equal(applyFieldValue("category", "non_existent_option", container), false);
 });

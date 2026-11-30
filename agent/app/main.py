@@ -98,7 +98,7 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
     encoder = EventEncoder(accept=accept_header)
 
     request_data = await request.json()
-    user_ctx_data = request_data["user"]
+    user_ctx_data = request_data.get("user") or {}
 
     category_id = _to_category_id(request_data.get("category_id"))
     current_fields = _sync_form_state(input_data.thread_id, category_id)
@@ -107,11 +107,11 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
         async with UniTicketClient(session_cookie=session_cookie) as client:
             # Create context.
             user_ctx = UserContext(
-                first_name=user_ctx_data["first_name"],
-                last_name=user_ctx_data["last_name"],
-                email=user_ctx_data["email"],
-                identifier=user_ctx_data["identifier"],
-                is_employee=user_ctx_data["is_employee"],
+                first_name=user_ctx_data.get("first_name") or "",
+                last_name=user_ctx_data.get("last_name") or "",
+                email=user_ctx_data.get("email") or "",
+                identifier=user_ctx_data.get("identifier") or 0,
+                is_employee=bool(user_ctx_data.get("is_employee", False)),
             )
 
             ctx = ConversationContext(
@@ -125,10 +125,10 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
             async for event in request_agent.run(input_data):
                 yield encoder.encode(event)
 
-            _form_state[input_data.thread_id] = (
-                ctx.category_id,
-                dict(ctx.form_fields) if ctx.category_id is not None else {},
-            )
+            if ctx.category_id is None:
+                _form_state[input_data.thread_id] = (None, {})
+            else:
+                _sync_form_state(input_data.thread_id, ctx.category_id)
 
     return StreamingResponse(event_generator(), media_type=encoder.get_content_type())
 

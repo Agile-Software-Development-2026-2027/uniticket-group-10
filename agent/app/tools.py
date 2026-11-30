@@ -1,6 +1,7 @@
 """Strumenti che l'agente può chiamare durante la conversazione."""
 
 from asyncio import to_thread
+import json
 from typing import Annotated, Any
 
 import httpx
@@ -131,7 +132,6 @@ async def suggest_tickets(
     ]}
 
 
-
 # Controlla i dati raccolti con le regole di validazione di UniTicket, senza creare richieste.
 @tool(parse_docstring=True)
 async def validate_form(
@@ -160,6 +160,7 @@ async def validate_form(
         return {"error": "Servizio UniTicket non raggiungibile.", "status": 503}
     except ValueError:
         return {"error": "La risposta della validazione non è valida.", "status": 502}
+
 
 @tool(parse_docstring=True)
 async def set_field(
@@ -225,16 +226,22 @@ async def set_field(
 
     # Prevent the agent from overwriting user filled values.
     updated_fields = current_fields | {
-        normalized_field_id : value,
+        normalized_field_id: value,
     } | runtime.context.form_fields
-
 
     return Command(
         update={
             "form_fields": updated_fields,
             "messages": [
                 ToolMessage(
-                    content="Form fields successfully updated.",
+                    content=json.dumps(
+                        {
+                            "ok": True,
+                            "field_id": normalized_field_id,
+                            "value": value,
+                            "message": "Form fields successfully updated.",
+                        }
+                    ),
                     tool_call_id=runtime.tool_call_id,
                 )
             ],

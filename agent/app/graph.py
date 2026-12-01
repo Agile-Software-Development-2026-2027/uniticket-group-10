@@ -128,9 +128,9 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
 
     # If we have switched ticket do not use state fields (they are the old ones).
     if category_id != previous_category_id:
-        previous_form_fields = state.get("form_fields") or {}
-    else:
         previous_form_fields = {}
+    else:
+        previous_form_fields = state.get("form_fields") or {}
 
     return {
         "category_id" : category_id,

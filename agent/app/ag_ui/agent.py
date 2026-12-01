@@ -39,9 +39,10 @@ class SaferAgent(LangGraphAgent):
         return super().langgraph_default_merge_state(state, messages, input)
 
     async def run(self, input: RunAgentInput):
-        # questi campi li manda il client e dicono all'adapter da quale nodo ripartire:
-        # li svuotiamo, altrimenti con nodeName si potrebbe saltare il guardrail
-        input = input.model_copy(update={"forwarded_props": {}, "resume": None})
+        # questi campi li manda il client e l'adapter li usa senza controlli, quindi li svuotiamo:
+        # con nodeName si potrebbe ripartire da un nodo dopo il guardrail, e con state si potrebbero
+        # mettere nel grafo dei valori del modulo che il guardrail non ha visto
+        input = input.model_copy(update={"forwarded_props": {}, "resume": None, "state": {}})
         async for event in super().run(input):
             if self.allow_events is not None and event.type not in self.allow_events:
                 continue

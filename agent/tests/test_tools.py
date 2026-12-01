@@ -168,14 +168,21 @@ def test_set_field_updates_valid_field_in_opened_form():
         fields=[make_field("email")],
     )
 
-    result, context = run_set_field(
+    result, _ = run_set_field(
         client, "email", "mario@unical.it", category_id=10
     )
 
     assert isinstance(result, Command)
     assert result.update["form_fields"] == {"email": "mario@unical.it"}
-    assert result.update["messages"][0].content == "Form fields successfully updated."
-    assert result.update["messages"][0].tool_call_id == "call-set-field"
+
+    tool_message = result.update["messages"][0]
+    assert json.loads(tool_message.content) == {
+        "ok": True,
+        "field_id": "email",
+        "value": "mario@unical.it",
+        "message": "Form fields successfully updated.",
+    }
+    assert tool_message.tool_call_id == "call-set-field"
 
     client.get_form_schema.assert_awaited_once_with(10)
 

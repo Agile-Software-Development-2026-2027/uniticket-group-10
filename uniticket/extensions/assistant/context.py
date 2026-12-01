@@ -16,18 +16,15 @@ def _get_identifier(user):
     if identifier:
         return (int(identifier), False)
 
-    raise Exception("Could not find user identifier")
+    return (None, False)
 
 def get_user_context(request):
-    try:
-        identifier, is_employee = _get_identifier(request.user)
+    identifier, is_employee = _get_identifier(request.user)
 
-        return {
-            "first_name" : request.user.first_name,
-            "last_name" : request.user.last_name,
-            "email" : request.user.email,
-            "identifier" : identifier,
-            "is_employee" : is_employee
-        }
-    except:
-        return {}
+    return {
+        "first_name" : request.user.first_name,
+        "last_name" : request.user.last_name,
+        "email" : request.user.email,
+        "identifier" : identifier,
+        "is_employee" : is_employee
+    }

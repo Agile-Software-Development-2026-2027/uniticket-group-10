@@ -2,6 +2,7 @@
 
 Guardiamo l'ultimo messaggio dell'utente: se non passa rispondiamo noi con un testo fisso e l'agente non parte.
 Il messaggio fermato resta nella cronologia, ma nei turni dopo non lo facciamo più leggere al modello.
+Guardiamo anche quello che l'utente ha scritto nel modulo aperto, perché arriva al modello pure quello.
 """
 
 from asyncio import to_thread
@@ -10,11 +11,14 @@ from uuid import uuid4
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langgraph.runtime import Runtime
 
 from .rules import GuardModel, Verdict, judge
 
 # oltre questa lunghezza non chiamiamo nemmeno Jev
 MAX_CHARS = 2000
+# per il modulo il limite è più alto, una descrizione può essere lunga
+FORM_MAX_CHARS = 10000
 # lo mettiamo sulle nostre risposte fisse, per riconoscerle nei turni dopo
 MARK = "guardrail"
 
@@ -26,7 +30,12 @@ UNAVAILABLE = ("L'assistente non è disponibile in questo momento. Riprova tra p
                "The assistant is not available right now. Please try again shortly.")
 TOO_LONG = ("Il messaggio è troppo lungo, prova a scriverlo più breve.\n\n"
             "Your message is too long, please write a shorter one.")
-REPLIES = {Verdict.BLOCKED: REFUSAL, Verdict.NOT_EVALUATED: UNAVAILABLE}
+# se il problema è nel modulo lo diciamo, altrimenti l'utente non capisce perché non rispondiamo più
+FORM_REFUSAL = ("Non posso aiutarti con quello che c'è scritto nel modulo. Controlla i campi che hai compilato "
+                "e riprova.\n\nI can't help with what is written in the form. Check the fields you filled in "
+                "and try again.")
+FORM_TOO_LONG = ("Il testo scritto nel modulo è troppo lungo perché io possa aiutarti.\n\n"
+                 "The text written in the form is too long for me to help.")
 
 
 def stopped(message: AnyMessage) -> bool:
@@ -72,20 +81,32 @@ class HideStopped(AgentMiddleware):
         return await handler(request.override(messages=visible(request.messages)))
 
 
-def make_guardrail_node(model: GuardModel, max_chars: int = MAX_CHARS):
+def form_text(context) -> str:
+    """I valori che l'utente ha scritto nel modulo, così come li leggerà il modello."""
+    fields = getattr(context, "form_fields", None)
+    return str(dict(fields)) if fields else ""
+
+
+async def reply_for(model: GuardModel, text: str, max_chars: int, too_long: str, refusal: str) -> str | None:
+    """La risposta fissa da dare per questo testo, oppure None se può passare."""
+    if not text:  # non c'è nulla da giudicare
+        return None
+    if len(text) > max_chars:
+        return too_long
+    verdict = await to_thread(judge, model, text)
+    return {Verdict.BLOCKED: refusal, Verdict.NOT_EVALUATED: UNAVAILABLE}.get(verdict)
+
+
+def make_guardrail_node(model: GuardModel):
     """Crea il nodo con il modello che gli passiamo: Jev, oppure uno finto nei test."""
 
-    async def guardrail_node(state) -> dict:
-        text = new_user_text(state["messages"])
-        if not text:  # l'utente non ha scritto niente di nuovo, non c'è nulla da giudicare
+    async def guardrail_node(state, runtime: Runtime) -> dict:
+        reply = await reply_for(model, new_user_text(state["messages"]), MAX_CHARS, TOO_LONG, REFUSAL)
+        if reply is None:
+            # il messaggio va bene, ma controlliamo anche il modulo: Jev lo chiamiamo una seconda volta
+            reply = await reply_for(model, form_text(runtime.context), FORM_MAX_CHARS, FORM_TOO_LONG, FORM_REFUSAL)
+        if reply is None:
             return {}
-        if len(text) > max_chars:
-            reply = TOO_LONG
-        else:
-            verdict = await to_thread(judge, model, text)
-            if verdict is Verdict.ALLOWED:
-                return {}
-            reply = REPLIES[verdict]
         message = AIMessage(content=reply, id=str(uuid4()), additional_kwargs={MARK: True})
         # senza questo evento il widget non riceve la risposta, perché non è il modello a scriverla
         await adispatch_custom_event("manually_emit_message", {"message_id": message.id, "message": reply})

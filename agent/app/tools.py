@@ -81,20 +81,21 @@ async def get_form_schema(
 
 
 @tool(parse_docstring=True)
-async def decide_ticket_categories(
+async def find_ticket_categories(
     query: str,
-    candidate_ids: list[int],
     runtime: ToolRuntime[ConversationContext],
+    excluded_category_ids: list[int] | None = None,
 ) -> dict:
-    """Decide se proporre le categorie, chiedere chiarimenti o non proporne nessuna.
+    """Cerca nel catalogo le categorie adatte alla richiesta e decide cosa farne: proporle, chiedere un chiarimento o dire che nessuna va bene.
 
     Args:
         query: La richiesta dell'utente con le sue parole, completa di quello che ha detto nei messaggi precedenti.
-        candidate_ids: ID delle categorie candidate, ordinate per rilevanza.
+        excluded_category_ids: ID delle categorie da non considerare, per esempio quelle che l'utente ha già scartato.
     """
-    catalog = await runtime.context.uniticket.get_ticket_categories()
-    available = {category.id: category for category in catalog}
-    candidates = [available[category_id] for category_id in candidate_ids if category_id in available]
+    # Ricerca e decisione in un passo solo: i candidati vanno a Jev così come li ordina la ricerca,
+    # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
+    candidates = await runtime.context.uniticket.search_ticket_categories(
+        query, excluded_category_ids=excluded_category_ids)
     decision = await to_thread(decide_with, decision_model, query, candidates)
     return {
         "action": decision.action,
@@ -105,19 +106,16 @@ async def decide_ticket_categories(
     }
 
 
-@tool(return_direct=True)
+@tool
 async def suggest_tickets(
     ticket_ids: list[int],
     runtime: ToolRuntime[ConversationContext],
 ) -> dict:
     """Display selected ticket categories as clickable cards.
 
-    Use only category IDs returned by search_ticket_categories.
-
-    This tool completes the assistant's response.
-
-    Ticket titles, structures, and URLs are loaded from
-    the authorized catalog.
+    The graph calls it with the categories decided by find_ticket_categories:
+    the assistant never calls it. Ticket titles, structures, and URLs are loaded
+    from the authorized catalog.
     """
     categories = {category.id: category for category in await runtime.context.uniticket.get_ticket_categories()}
     return {"tickets": [
@@ -242,6 +240,9 @@ async def set_field(
     )
 
 
-triage_tools = [get_structures, search_ticket_categories, get_form_schema, suggest_tickets, validate_form]
+# I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
+# get_structures e search_ticket_categories restano disponibili ma il triage non li riceve:
+# filtrare per struttura e scegliere i candidati a mano faceva perdere il modulo giusto prima di Jev.
+triage_tools = [find_ticket_categories, get_form_schema, validate_form]
 form_filler_tools = [get_form_schema, set_field, validate_form]
-tools = [get_structures, search_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form]
+tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form]

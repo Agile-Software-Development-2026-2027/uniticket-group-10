@@ -114,13 +114,14 @@ def make_field(
     field_type: str = "email",
     required: bool = True,
     disabled: bool = False,
+    constraints: dict | None = None,
 ) -> FormField:
     return FormField(
         id=field_id,
         label=label,
         type=field_type,
         required=required,
-        constraints={},
+        constraints=constraints or {},
         initial_value=None,
         disabled=disabled,
     )
@@ -185,6 +186,68 @@ def test_set_field_updates_valid_field_in_opened_form():
     assert tool_message.tool_call_id == "call-set-field"
 
     client.get_form_schema.assert_awaited_once_with(10)
+
+
+def reasons_field() -> FormField:
+    choices = ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]
+    return make_field(
+        "motivazione_della_rinuncia",
+        label="Motivazione della rinuncia",
+        field_type="multiple_choice",
+        constraints={"choices": [{"value": c, "label": c} for c in choices]},
+    )
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("Motivazioni economiche", ["Motivazioni economiche"]),
+        (
+            ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"],
+            ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"],
+        ),
+        (None, None),
+    ],
+)
+def test_set_field_sends_a_list_for_multiple_choice(value, expected):
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10, module_id=1, fields=[reasons_field()],
+    )
+
+    result, _ = run_set_field(client, "motivazione_della_rinuncia", value)
+
+    assert isinstance(result, Command)
+    assert result.update["form_fields"] == {"motivazione_della_rinuncia": expected}
+    assert json.loads(result.update["messages"][0].content)["value"] == expected
+
+
+@pytest.mark.parametrize("value", ["Sono stressato", ["Motivazioni economiche", "Sono stressato"], {"a": 1}, True])
+def test_set_field_rejects_multiple_choice_values_outside_the_choices(value):
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10, module_id=1, fields=[reasons_field()],
+    )
+
+    result, context = run_set_field(client, "motivazione_della_rinuncia", value)
+
+    assert result["ok"] is False
+    assert "motivazione_della_rinuncia" in result["error"]
+    assert context.form_fields == {}
+
+
+def test_set_field_lists_the_allowed_choices_when_a_value_is_wrong():
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10, module_id=1, fields=[reasons_field()],
+    )
+
+    result, _ = run_set_field(client, "motivazione_della_rinuncia", "Sono stressato")
+
+    assert result["allowed_values"] == [
+        "Motivazioni economiche",
+        "Altro (specifica nella sezione successiva)",
+    ]
 
 
 def test_set_field_rejects_field_not_in_opened_form():

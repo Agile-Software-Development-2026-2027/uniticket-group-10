@@ -11,6 +11,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
+from .client.api import FormField
 from .client.context import ConversationContext
 from .decision import decide_with
 from .decision.jev import jev
@@ -160,6 +161,36 @@ async def validate_form(
         return {"error": "La risposta della validazione non è valida.", "status": 502}
 
 
+def _is_scalar(item: Any) -> bool:
+    return isinstance(item, (str, int, float)) and not isinstance(item, bool)
+
+
+def _multiple_choice_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
+    """Porta il valore di un campo a scelta multipla in una lista di opzioni del modulo.
+
+    Il widget spunta le caselle solo se riceve una lista: un valore singolo diventa una
+    lista di un elemento. None resta None e svuota il campo.
+    """
+    if value is None:
+        return None, None
+    values = [value] if _is_scalar(value) else value
+    if not isinstance(values, list) or not all(_is_scalar(item) for item in values):
+        return value, {"error": f"Il campo '{field.id}' vuole una lista di valori."}
+
+    choices = field.constraints.get("choices")
+    if not isinstance(choices, list):
+        return values, None
+    allowed = [choice["value"] for choice in choices if isinstance(choice, dict) and "value" in choice]
+    allowed_text = {str(item) for item in allowed}
+    invalid = [item for item in values if str(item) not in allowed_text]
+    if invalid:
+        return value, {
+            "error": f"Valori non ammessi per il campo '{field.id}': {invalid}.",
+            "allowed_values": allowed,
+        }
+    return values, None
+
+
 @tool(parse_docstring=True)
 async def set_field(
     field_id: str | int,
@@ -172,7 +203,7 @@ async def set_field(
 
     Args:
         field_id: Identificativo del campo da aggiornare nel form aperto.
-        value: Valore da assegnare al campo.
+        value: Valore da assegnare al campo. Per i campi multiple_choice, una lista di valori presi dalle choices.
     """
     normalized_field_id = str(field_id)
     category_id = runtime.context.category_id
@@ -219,6 +250,12 @@ async def set_field(
                 for f in editable_fields.values()
             ],
         }
+
+    field = editable_fields[normalized_field_id]
+    if field.type == "multiple_choice":
+        value, error = _multiple_choice_value(field, value)
+        if error is not None:
+            return {"ok": False, "field_id": normalized_field_id, **error}
 
     current_fields = runtime.state.get("form_fields") or {}
 

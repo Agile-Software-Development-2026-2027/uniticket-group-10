@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 from typing_extensions import TypedDict
 from uuid import uuid4
 
+
 from langchain.agents import AgentState, create_agent
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
@@ -23,8 +24,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 
-from .client.context import ConversationContext
-
+from .client.context import ConversationContext, ConversationContextSchema
 from .llm import llm
 from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools
 
@@ -60,18 +60,22 @@ per verificare gli identificativi (id), le etichette (label), l'obbligatorietà 
 Compila solo i campi modificabili del modulo aperto, non inventare valori non richiesti e non inviare mai il ticket.
 Rispondi in modo breve e chiaro nella lingua usata dall'utente."""
 
+
 class UniTicketState(TypedDict, total=False):
     category_id: int | None
     form_fields: dict[str, Any]
 
+
 class GraphState(AgentState, UniTicketState):
     pass
+
 
 def route_to_agent(state: GraphState) -> str:
     category_id = state.get("category_id")
     if category_id is not None and not isinstance(category_id, bool) and category_id != "":
         return "form_filler_agent"
     return "triage_agent"
+
 
 def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
     category_id = runtime.context.category_id
@@ -81,15 +85,15 @@ def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext
     # Clear form fields if we have switched ticket.
     if category_id != previous_category_id:
         return {
-            "category_id" : category_id,
-            "form_fields" : form_fields,
+            "category_id": category_id,
+            "form_fields": form_fields,
         }
 
     # Update form fields taking into account user provided ones.
     previous_form_fields = state.get("form_fields") or {}
 
     return {
-        "form_fields" : previous_form_fields | form_fields,
+        "form_fields": previous_form_fields | form_fields,
     }
 
 async def call_triage_model(state: MessagesState, config: RunnableConfig) -> dict:
@@ -148,6 +152,7 @@ def create_graph(checkpointer=None):
         model=llm,
         tools=form_filler_tools,
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
+        context_schema=ConversationContextSchema,
     )
 
     async def triage_node(state: GraphState, runtime: Runtime[ConversationContext]):
@@ -156,7 +161,8 @@ def create_graph(checkpointer=None):
         )
 
         result = await triage_agent.ainvoke(
-            {"messages": [context_msg, *state["messages"]]}
+            {"messages": [context_msg, *state["messages"]]},
+            context=runtime.context,
         )
         new_messages = result["messages"][len(state["messages"]) + 1:]
         return {"messages": new_messages}
@@ -164,7 +170,7 @@ def create_graph(checkpointer=None):
     async def form_filler_node(state: GraphState, runtime: Runtime[ConversationContext]):
         user = runtime.context.user
         category_id = state.get("category_id")
-        form_fields = state.get("form_fields") or {}
+        form_fields = dict(state.get("form_fields") or {})
 
         context_msg = SystemMessage(
             content=(
@@ -174,17 +180,17 @@ def create_graph(checkpointer=None):
             )
         )
         result = await form_filler_agent.ainvoke(
-            {"messages": [context_msg, *state["messages"]]}
+            {"messages": [context_msg, *state["messages"]]},
+            context=runtime.context,
         )
-        new_messages = result["messages"][len(state["messages"]) + 1 :]
+        new_messages = result["messages"][len(state["messages"]) + 1:]
         return {"messages": new_messages}
 
     workflow = StateGraph(
         GraphState,
-        # Same problem as before...
-        #context_schema=ConversationContext
-        )
-    
+        context_schema=ConversationContextSchema,
+    )
+
     workflow.add_node("state_sync", synchronization_node)
     workflow.add_node("triage_agent", triage_node)
     workflow.add_node("form_filler_agent", form_filler_node)

@@ -16,6 +16,9 @@ from .graph import create_graph
 from .ag_ui.agent import UniTicketAgent
 
 logger = logging.getLogger(__name__)
+# di default nel log escono solo i warning: così vediamo anche i verdetti del guardrail
+logging.basicConfig(level=logging.WARNING)
+logging.getLogger("app.guardrail").setLevel(logging.INFO)
 app = FastAPI(title="UniTicket assistant")
 
 agent = UniTicketAgent(

@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 from typing_extensions import TypedDict
 from uuid import uuid4
 
+
 from langchain.agents import AgentState, create_agent
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
@@ -23,7 +24,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 
-from .client.context import ConversationContext
+from .client.context import ConversationContext, ConversationContextSchema
 from .llm import llm
 from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools
 
@@ -151,7 +152,7 @@ def create_graph(checkpointer=None):
         model=llm,
         tools=form_filler_tools,
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
-        context_schema=ConversationContext,
+        context_schema=ConversationContextSchema,
     )
 
     async def triage_node(state: GraphState, runtime: Runtime[ConversationContext]):
@@ -187,7 +188,7 @@ def create_graph(checkpointer=None):
 
     workflow = StateGraph(
         GraphState,
-        context_schema=ConversationContext,
+        context_schema=ConversationContextSchema,
     )
 
     workflow.add_node("state_sync", synchronization_node)

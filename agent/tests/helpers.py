@@ -2,6 +2,7 @@
 
 from app.client.api import Catalog
 from app.decision import DecisionModel, Estimate
+from app.guardrail import GuardModel
 
 
 def make_category(category_id, name="", structure_id=1, description="", structure_name=""):
@@ -26,3 +27,18 @@ class FirstCandidateModel(DecisionModel):
         if not candidates:
             return Estimate(no_match=1.0)
         return Estimate(categories=[(candidates[0], 1.0)])
+
+
+class FixedScores(GuardModel):
+    """Modello finto per il guardrail: dà sempre le stesse stime, oppure solleva l'errore che riceve."""
+
+    def __init__(self, estimates=None, error=None):
+        self.estimates = estimates
+        self.error = error
+        self.received = None
+
+    def scores(self, text):
+        self.received = text
+        if self.error:
+            raise self.error
+        return self.estimates

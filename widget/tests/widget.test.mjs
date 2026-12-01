@@ -135,6 +135,8 @@ test("readSetFieldResult and applyFieldValue update valid fields, emit sync upda
   class FakeTextArea extends FakeControl {}
   class FakeSelect extends FakeControl {}
 
+  // Node non ha Document: applyFieldValue lo usa per riconoscere la pagina intera.
+  globalThis.Document = class {};
   globalThis.HTMLInputElement = FakeInput;
   globalThis.HTMLTextAreaElement = FakeTextArea;
   globalThis.HTMLSelectElement = FakeSelect;

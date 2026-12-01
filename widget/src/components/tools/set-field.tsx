@@ -79,9 +79,11 @@ export function applyFieldValue(
     (el): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === "checkbox",
   );
   if (checkboxes.length === targets.length) {
-    if (checkboxes.length > 1) {
-      if (value !== null && !isScalarArray(value)) return false;
-      const wanted = new Set((value ?? []).map(String));
+    if (checkboxes.length > 1 || Array.isArray(value)) {
+      // Un gruppo di caselle vuole una lista: un valore singolo diventa una lista di un elemento.
+      const list = isScalar(value) ? [value] : value;
+      if (list !== null && !isScalarArray(list)) return false;
+      const wanted = new Set((list ?? []).map(String));
       const available = new Set(checkboxes.map((el) => el.value));
       if ([...wanted].some((item) => !available.has(item))) return false;
       checkboxes.forEach((cb) => {
@@ -115,8 +117,9 @@ export function applyFieldValue(
     const available = new Set(options.map((opt) => opt.value));
 
     if (el.multiple) {
-      if (value !== null && !isScalarArray(value)) return false;
-      const wanted = new Set((value ?? []).map(String));
+      const list = isScalar(value) ? [value] : value;
+      if (list !== null && !isScalarArray(list)) return false;
+      const wanted = new Set((list ?? []).map(String));
       if ([...wanted].some((item) => !available.has(item))) return false;
       options.forEach((opt) => {
         opt.selected = wanted.has(opt.value);

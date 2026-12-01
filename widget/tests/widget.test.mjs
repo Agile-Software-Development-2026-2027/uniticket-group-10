@@ -133,7 +133,11 @@ test("readSetFieldResult and applyFieldValue update valid fields, emit sync upda
   }
   class FakeInput extends FakeControl {}
   class FakeTextArea extends FakeControl {}
-  class FakeSelect extends FakeControl {}
+  class FakeSelect extends FakeControl {
+    get selectedOptions() {
+      return this.options.filter((opt) => opt.selected);
+    }
+  }
 
   // Node non ha Document: applyFieldValue lo usa per riconoscere la pagina intera.
   globalThis.Document = class {};
@@ -157,8 +161,17 @@ test("readSetFieldResult and applyFieldValue update valid fields, emit sync upda
   const tagsA = new FakeInput({ name: "tags", type: "checkbox", value: "a", checked: false });
   const tagsB = new FakeInput({ name: "tags", type: "checkbox", value: "b", checked: true });
   const attachment = new FakeInput({ name: "attachment", type: "file", value: "" });
+  const rooms = new FakeSelect({
+    name: "rooms",
+    multiple: true,
+    options: [
+      { value: "a1", selected: false },
+      { value: "b2", selected: false },
+    ],
+  });
+  const privacy = new FakeInput({ name: "privacy", type: "checkbox", value: "si", checked: false });
   const container = {
-    querySelectorAll: () => [subject, category, tagsA, tagsB, attachment],
+    querySelectorAll: () => [subject, category, tagsA, tagsB, attachment, rooms, privacy],
   };
 
   assert.equal(applyFieldValue("subject", "Cavi HDMI", container), true);
@@ -174,6 +187,27 @@ test("readSetFieldResult and applyFieldValue update valid fields, emit sync upda
   assert.equal(tagsA.checked, true);
   assert.equal(tagsB.checked, false);
   assert.deepEqual(syncState.form_fields, { subject: "Cavi HDMI", category: "it", tags: ["a"] });
+
+  // L'agente può mandare una sola opzione come testo: vale come lista di un elemento.
+  assert.equal(applyFieldValue("tags", "b", container), true);
+  assert.equal(tagsA.checked, false);
+  assert.equal(tagsB.checked, true);
+  assert.deepEqual(syncState.form_fields.tags, ["b"]);
+  assert.equal(applyFieldValue("tags", "z", container), false);
+  assert.equal(tagsB.checked, true);
+
+  assert.equal(applyFieldValue("rooms", "b2", container), true);
+  assert.deepEqual(
+    rooms.options.map((opt) => opt.selected),
+    [false, true],
+  );
+  assert.deepEqual(syncState.form_fields.rooms, ["b2"]);
+
+  // Una scelta multipla con una sola opzione è una casella sola, ma riceve comunque una lista.
+  assert.equal(applyFieldValue("privacy", ["si"], container), true);
+  assert.equal(privacy.checked, true);
+  assert.equal(applyFieldValue("privacy", [], container), true);
+  assert.equal(privacy.checked, false);
 
   assert.equal(applyFieldValue("unknown_field", "x", container), false);
   assert.equal(applyFieldValue("csrfmiddlewaretoken", "x", container), false);

@@ -12,11 +12,11 @@ from langgraph.prebuilt import ToolNode
 
 from app import tools
 from app.client.api import FieldValidationError, FormValidationResult, UniTicketAPI
-from app.client.context import UserContext, ConversationContext
+from app.client.context import ConversationContext, ConversationContextSchema, UserContext
 
 
 def run_tool(client, ticket_id=42, data=None):
-    workflow = StateGraph(MessagesState, context_schema=ConversationContext)
+    workflow = StateGraph(MessagesState, context_schema=ConversationContextSchema)
     workflow.add_node("tools", ToolNode([tools.validate_form]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
@@ -37,7 +37,8 @@ def run_tool(client, ticket_id=42, data=None):
                     email="ciccio.pasticcio@unical.it",
                     identifier=676767,
                     is_employee=True
-                )),
+                ),
+            ),
         )
     )
     return result["messages"][-1]

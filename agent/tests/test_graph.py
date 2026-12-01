@@ -44,7 +44,7 @@ def run(monkeypatch, model, found):
     client = AsyncMock(spec=UniTicketAPI)
     client.search_ticket_categories.return_value = found
     client.get_ticket_categories.return_value = [LAUREA, TASSE]
-    user = UserContext(first_name="Ciccio", last_name="Pasticcio", email="ciccio.pasticcio@unical.it",
+    user = UserContext(first_name="Ciccio", last_name="Pasticcio", email="ciccio@unical.it",
                        identifier=676767, is_employee=False)
     state = asyncio.run(graph.create_graph().ainvoke(
         {"messages": [HumanMessage("mi serve il certificato di laurea")]},
@@ -55,6 +55,12 @@ def run(monkeypatch, model, found):
 
 def tool_results(messages):
     return [(message.name, json.loads(message.content)) for message in messages if isinstance(message, ToolMessage)]
+
+
+def test_graph_config_schema_is_json_schema_compatible():
+    compiled = graph.create_graph()
+
+    assert isinstance(compiled.get_config_jsonschema(), dict)
 
 
 def test_a_proposal_shows_the_decided_cards_and_then_the_assistant_answers(monkeypatch):

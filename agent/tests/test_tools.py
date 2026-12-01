@@ -13,7 +13,7 @@ from langgraph.types import Command
 
 from app import tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
-from app.client.context import UserContext, ConversationContext
+from app.client.context import ConversationContext, ConversationContextSchema, UserContext
 from helpers import FirstCandidateModel, make_category
 
 
@@ -27,7 +27,7 @@ def fake_decision_model(monkeypatch):
 
 @pytest.fixture
 def find_graph():
-    workflow = StateGraph(MessagesState, context_schema=ConversationContext)
+    workflow = StateGraph(MessagesState, context_schema=ConversationContextSchema)
     workflow.add_node("tools", ToolNode([tools.find_ticket_categories]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
@@ -36,7 +36,7 @@ def find_graph():
 
 @pytest.fixture
 def set_field_graph():
-    workflow = StateGraph(MessagesState, context_schema=ConversationContext)
+    workflow = StateGraph(MessagesState, context_schema=ConversationContextSchema)
     workflow.add_node("tools", ToolNode([tools.set_field]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
@@ -93,6 +93,7 @@ def run_set_field(client, field_id, value, category_id=10,
 
     return result, context
 
+
 def get_set_field_result(state):
     tool_message = next(
         message
@@ -105,6 +106,7 @@ def get_set_field_result(state):
         return json.loads(tool_message.content)
     except (json.JSONDecodeError, TypeError):
         return None
+
 
 def make_field(
     field_id: str,
@@ -166,14 +168,21 @@ def test_set_field_updates_valid_field_in_opened_form():
         fields=[make_field("email")],
     )
 
-    result, context = run_set_field(
+    result, _ = run_set_field(
         client, "email", "mario@unical.it", category_id=10
     )
 
     assert isinstance(result, Command)
     assert result.update["form_fields"] == {"email": "mario@unical.it"}
-    assert result.update["messages"][0].content == "Form fields successfully updated."
-    assert result.update["messages"][0].tool_call_id == "call-set-field"
+
+    tool_message = result.update["messages"][0]
+    assert json.loads(tool_message.content) == {
+        "ok": True,
+        "field_id": "email",
+        "value": "mario@unical.it",
+        "message": "Form fields successfully updated.",
+    }
+    assert tool_message.tool_call_id == "call-set-field"
 
     client.get_form_schema.assert_awaited_once_with(10)
 

@@ -1,6 +1,6 @@
 import asyncio
 from itertools import count
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from ag_ui.core import AssistantMessage, EventType, RunAgentInput, SystemMessage, UserMessage
@@ -15,6 +15,7 @@ from app.client.context import ConversationContext, UserContext
 from app.guardrail.node import (FORM_MAX_CHARS, FORM_REFUSAL, FORM_TOO_LONG, MARK, MAX_CHARS, REFUSAL, TOO_LONG,
                                 UNAVAILABLE, visible)
 from helpers import FixedScores
+from types import SimpleNamespace
 
 ALLOWED, BLOCKED = {"interni": 0.0}, {"interni": 1.0}
 
@@ -55,7 +56,16 @@ def make_agent(monkeypatch, estimates=None, error=None, guard=None):
 async def send(agent, messages, forwarded_props=None, category_id=None, form_fields=None, state=None):
     """Manda un turno come fa il widget e ritorna il testo scritto in chat e l'id della risposta."""
     user = UserContext(first_name="Ada", last_name="Rossi", email="ada@unical.it", identifier=1, is_employee=False)
-    context = ConversationContext(uniticket=Mock(spec=UniTicketAPI), user=user, category_id=category_id,
+    uniticket = Mock(spec=UniTicketAPI)
+
+    uniticket.get_form_schema = AsyncMock(
+        return_value=SimpleNamespace(
+            fields=[],
+            model_dump=lambda **kwargs: {"fields": []},
+        )
+    )
+
+    context = ConversationContext(uniticket=uniticket, user=user, category_id=category_id,
                                   form_fields=form_fields or {})
     data = RunAgentInput(thread_id="thread", run_id=str(uuid4()), messages=messages, state=state or {}, tools=[],
                          context=[], forwarded_props=forwarded_props or {})

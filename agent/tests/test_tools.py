@@ -13,7 +13,7 @@ from langgraph.types import Command
 
 from app import tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
-from app.client.context import UserContext, ConversationContext
+from app.client.context import ConversationContext, ConversationContextSchema, UserContext
 from helpers import FirstCandidateModel, make_category
 
 
@@ -27,7 +27,7 @@ def fake_decision_model(monkeypatch):
 
 @pytest.fixture
 def find_graph():
-    workflow = StateGraph(MessagesState, context_schema=ConversationContext)
+    workflow = StateGraph(MessagesState, context_schema=ConversationContextSchema)
     workflow.add_node("tools", ToolNode([tools.find_ticket_categories]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
@@ -36,7 +36,7 @@ def find_graph():
 
 @pytest.fixture
 def set_field_graph():
-    workflow = StateGraph(MessagesState, context_schema=ConversationContext)
+    workflow = StateGraph(MessagesState, context_schema=ConversationContextSchema)
     workflow.add_node("tools", ToolNode([tools.set_field]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
@@ -93,6 +93,7 @@ def run_set_field(client, field_id, value, category_id=10,
 
     return result, context
 
+
 def get_set_field_result(state):
     tool_message = next(
         message
@@ -105,6 +106,7 @@ def get_set_field_result(state):
         return json.loads(tool_message.content)
     except (json.JSONDecodeError, TypeError):
         return None
+
 
 def make_field(
     field_id: str,

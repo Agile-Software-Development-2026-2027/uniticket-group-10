@@ -80,7 +80,7 @@ class AgentProxyView(APIView):
                 "POST",
                 settings.ASSISTANT_AGENT_URL,
                 json=request.data | {
-                    "user" : get_user_context(request),
+                    "user": get_user_context(request),
                 },
                 cookies={settings.SESSION_COOKIE_NAME: request.session.session_key},
                 headers={

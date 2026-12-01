@@ -17,7 +17,9 @@ class AgUiProxyTests(ProxyTestCase):
             "context": [],
             "state": {},
             "forwardedProps": {},
-            "user" : {},
+            "category_id": 12,
+            "form_fields": {"subject": "Test"},
+            "user": {},
         })
 
         response = self.post()

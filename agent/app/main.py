@@ -1,7 +1,8 @@
-
 """FastAPI AG-UI backend for UniTicket."""
 
 import logging
+from typing import Any
+
 from ag_ui.core import RunAgentInput
 from ag_ui.encoder import EventEncoder
 from fastapi import Depends, FastAPI, HTTPException, Header, Request
@@ -27,11 +28,23 @@ agent = UniTicketAgent(
     config={"recursion_limit": 12}, # <-- Quante iterazioni può fare l'agente per uno step, serve per evitare loop strani
 )
 
+
+def _to_category_id(raw: Any) -> int | None:
+    if raw in (None, "") or isinstance(raw, bool):
+        return None
+    try:
+        parsed = int(raw)
+        return parsed if parsed > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 # Un giorno farà dei controlli seri... forse
 def require_session_cookie(cookie: str = Header(alias="Cookie")) -> str:
     if not cookie or not cookie.strip():
         raise HTTPException(status_code=401, detail="Session cookie required")
     return cookie
+
 
 @app.post("/conversation")
 async def run_agent(input_data: RunAgentInput, request: Request, session_cookie: str = Depends(require_session_cookie)):
@@ -44,32 +57,36 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
     encoder = EventEncoder(accept=accept_header)
 
     request_data = await request.json()
-    user_ctx_data = request_data["user"]
+    user_ctx_data = request_data.get("user") or {}
 
-    # Set an invalid form id if not available.
-    if "category_id" in request_data:
-        category_id = int(request_data["category_id"])
-    else:
-        category_id = None
+    category_id = _to_category_id(request_data.get("category_id"))
+    raw_form_fields = request_data.get("form_fields")
+    form_fields = dict(raw_form_fields) if (category_id is not None and isinstance(raw_form_fields, dict)) else {}
 
     async def event_generator():
         async with UniTicketClient(session_cookie=session_cookie) as client:
             # Create context.
             user_ctx = UserContext(
-                first_name=user_ctx_data["first_name"],
-                last_name=user_ctx_data["last_name"],
-                email=user_ctx_data["email"],
-                identifier=user_ctx_data["identifier"],
-                is_employee=user_ctx_data["is_employee"],
+                first_name=user_ctx_data.get("first_name") or "",
+                last_name=user_ctx_data.get("last_name") or "",
+                email=user_ctx_data.get("email") or "",
+                identifier=user_ctx_data.get("identifier") or 0,
+                is_employee=bool(user_ctx_data.get("is_employee", False)),
             )
 
-            ctx = ConversationContext(uniticket=client, user=user_ctx, category_id=category_id)
+            ctx = ConversationContext(
+                uniticket=client,
+                user=user_ctx,
+                category_id=category_id,
+                form_fields=form_fields,
+            )
 
             request_agent = agent.for_request(ctx) # Clona agent e le assegna il context
             async for event in request_agent.run(input_data):
                 yield encoder.encode(event)
 
     return StreamingResponse(event_generator(), media_type=encoder.get_content_type())
+
 
 @app.get("/health")
 def health():

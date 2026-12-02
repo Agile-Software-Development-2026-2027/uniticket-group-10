@@ -110,39 +110,69 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(received, [finished])
 
     async def test_synchronization_node_syncs_clears_and_resets_form_fields(self):
-        context = make_conversation_context()
+        uniticket = AsyncMock(spec=UniTicketAPI)
+        uniticket.get_form_schema.return_value = SimpleNamespace(
+            model_dump=lambda **kwargs: {"fields": []}
+        )
+
+        context = make_conversation_context(uniticket)
         context.category_id = 12
         context.form_fields = {"subject": "Test"}
 
-        initial = synchronization_node(
+        initial = await synchronization_node(
             state={"category_id": None, "form_fields": {}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(initial, {"category_id": 12, "form_fields": {"subject": "Test"}})
+        self.assertEqual(
+            initial,
+            {"category_id": 12, "form_fields": {"subject": "Test"}},
+        )
 
         context.form_fields = {"subject": ""}
-        cleared = synchronization_node(
+        cleared = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(cleared, {"form_fields": {"subject": ""}})
+        self.assertEqual(cleared, { "category_id" : 12, "form_fields": {"subject": ""}})
 
         context.category_id = 99
         context.form_fields = {}
-        switched = synchronization_node(
+        switched = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(switched, {"category_id": 99, "form_fields": {}})
+        self.assertEqual(
+            switched,
+            {"category_id": 99, "form_fields": {}},
+        )
 
     async def test_create_graph_propagates_context_and_preserves_user_fields(self):
         uniticket = AsyncMock(spec=UniTicketAPI)
+
+        fields = [
+            SimpleNamespace(
+                id="subject",
+                disabled=False,
+                label="Oggetto",
+                type="text",
+                required=True,
+            ),
+            SimpleNamespace(
+                id="notes",
+                disabled=False,
+                label="Note",
+                type="text",
+                required=False,
+            ),
+        ]
+
         uniticket.get_form_schema.return_value = SimpleNamespace(
-            fields=[
-                SimpleNamespace(id="subject", disabled=False, label="Oggetto", type="text", required=True),
-                SimpleNamespace(id="notes", disabled=False, label="Note", type="text", required=False),
-            ]
+            fields=fields,
+            model_dump=lambda **kwargs: {
+                "fields": [vars(field) for field in fields]
+            },
         )
+
         ctx = make_conversation_context(uniticket=uniticket)
         ctx.category_id = 12
         ctx.form_fields = {"notes": "Nota utente"}
@@ -152,20 +182,29 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         result = await compiled.ainvoke(
             {
-                "messages": [HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")],
+                "messages": [
+                    HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")
+                ],
             },
             context=ctx,
         )
 
-        uniticket.get_form_schema.assert_awaited_once_with(12)
+        uniticket.get_form_schema.assert_has_awaits([
+            unittest.mock.call(12),
+            unittest.mock.call(12),
+        ])
+
         self.assertEqual(result["category_id"], 12)
         self.assertEqual(result["form_fields"], {"notes": "Nota utente"})
+
         self.assertTrue(
             any(
-                isinstance(msg, ToolMessage) and "Form fields successfully updated." in msg.content
+                isinstance(msg, ToolMessage)
+                and "Form fields successfully updated." in msg.content
                 for msg in result["messages"]
             )
         )
+
         self.assertEqual(result["messages"][-1].content, "Campo compilato.")
 
     def test_conversation_injects_form_fields_updates_clears_and_resets_into_context(self):

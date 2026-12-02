@@ -31,7 +31,7 @@ from .client.context import ConversationContext, ConversationContextSchema
 from .guardrail.jev import jev_guard
 from .guardrail.node import HideStopped, after_guardrail, make_guardrail_node, visible
 from .llm import llm
-from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools
+from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools, get_form_schema
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio
 adatto e a capire come presentare una richiesta. Non inventare i campi del modulo. Non inventare servizi, permessi o URL.
@@ -83,24 +83,58 @@ def route_to_agent(state: GraphState) -> str:
         return "form_filler_agent"
     return "triage_agent"
 
+def extract_initial_values(schema: dict) -> dict[str, Any]:
+    """Extract non-None initial values from top-level form fields."""
+    return {
+        field["id"]: field["initial_value"]
+        for field in schema.get("fields", [])
+        if (
+            field.get("id") is not None
+            and field.get("initial_value") is not None
+        )
+    }
 
-def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
+
+def without_none(values: dict) -> dict:
+    """Remove None while preserving False, 0 and empty strings."""
+    return {
+        key: value
+        for key, value in values.items()
+        if value is not None
+    }
+
+async def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
     category_id = runtime.context.category_id
     form_fields = runtime.context.form_fields
     previous_category_id = state.get("category_id")
 
-    # Clear form fields if we have switched ticket.
-    if category_id != previous_category_id:
+    if category_id is None:
         return {
-            "category_id": category_id,
-            "form_fields": form_fields,
+            "category_id" : category_id,
+            "form_fields" : {},
         }
 
-    # Update form fields taking into account user provided ones.
-    previous_form_fields = state.get("form_fields") or {}
+    # Get initial field values.
+    schema = await get_form_schema.coroutine(
+        ticket_id=category_id,
+        runtime=runtime,
+    )
+
+    initial_values = (
+        extract_initial_values(schema)
+        if "error" not in schema
+        else {}
+    )
+
+    # If we have switched ticket do not use state fields (they are the old ones).
+    if category_id != previous_category_id:
+        previous_form_fields = {}
+    else:
+        previous_form_fields = state.get("form_fields") or {}
 
     return {
-        "form_fields": previous_form_fields | form_fields,
+        "category_id" : category_id,
+        "form_fields": initial_values | previous_form_fields | form_fields,
     }
 
 async def call_triage_model(state: MessagesState, config: RunnableConfig) -> dict:

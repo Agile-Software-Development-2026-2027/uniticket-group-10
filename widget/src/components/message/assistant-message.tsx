@@ -15,8 +15,8 @@ export function AssistantMessage() {
         {({ part }) => {
           if (part.type === "text") return <MarkdownText />;
           if (part.type === "tool-call") {
-            if (!part.toolUI) return <ToolFallback {...part} />;
-            if (!isMessageComplete) return <></>; // Suppresses assistant-ui's automatic registered UI fallback.
+            if (!part.toolUI) return <ToolFallback {...part} />; {/* Se non registri il renderer del tool dentro tool.tsx viene mostrato quello di fallback */}
+            if (!isMessageComplete) return <></>; {/* Suppresses assistant-ui's automatic registered UI fallback. */}
             return <div className="assistant-tool-ui">{part.toolUI}</div>;
           }
           return null;

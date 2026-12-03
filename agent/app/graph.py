@@ -60,6 +60,12 @@ Poi segui l'azione che find_ticket_categories restituisce:
   come card anche in questo caso: l'utente può aprirne una, quindi non ripeterne l'elenco. Se non ce
   ne sono, chiedi all'utente di spiegare meglio cosa gli serve.
 - NO_MATCH: di' che nel catalogo non c'è un servizio adatto alla richiesta.
+Se il risultato ha `question`, la domanda da fare è quella:
+- `about` "difference": sono moduli simili. Chiedi quale gli serve in base a quello che li distingue in
+  `options`: le parole diverse del titolo (`title_differs_in`), a chi sono rivolti (`for`), i campi che
+  solo alcuni chiedono (`fields`), la struttura (`structure`). Non ripetere i titoli interi.
+  Se c'è `most_likely`, quella categoria è la più probabile: proponila, e chiedi se gli serve invece
+  l'altra in base a quello che le distingue.
 Se l'utente dice che le categorie mostrate non sono quelle giuste, chiama di nuovo find_ticket_categories
 con i loro ID in `excluded_category_ids`.
 

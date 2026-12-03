@@ -21,6 +21,10 @@ CONFIDENCE = 0.8
 TOLERANCE = 1e-9
 # Quante categorie si mostrano al massimo all'utente.
 MAX_OPTIONS = 5
+# Le alternative di una decisione: le categorie che servirebbero per arrivare a questa quota. Scelta su 6 casi
+# del banco (02/12/2026): con 0,97 entrano "Chiusura Erasmus Traineeship" (3,6%) e "Info su Rimborso tasse" (2%),
+# restano fuori "Avvio" e "Variazione Erasmus Studio" (1,3% e 0,9%) per chi deve chiudere l'Erasmus.
+ALTERNATIVES_CONFIDENCE = 0.97
 
 
 class Hypothesis(Enum):
@@ -72,6 +76,9 @@ class Decision:
     categories: list[Catalog] = field(default_factory=list)
     # In una domanda (ASK): l'ipotesi più probabile è che nessuna categoria vada bene.
     no_match_likely: bool = False
+    # Le categorie che non bastano per la decisione ma restano possibili (vedi ALTERNATIVES_CONFIDENCE), dalla più
+    # probabile: tra queste si cercano i moduli quasi uguali a quello proposto. Non contano nel confronto.
+    alternatives: list[Catalog] = field(default_factory=list, compare=False)
 
 
 def decide(estimate: Estimate, confidence: float = CONFIDENCE, max_options: int = MAX_OPTIONS) -> Decision:
@@ -81,12 +88,15 @@ def decide(estimate: Estimate, confidence: float = CONFIDENCE, max_options: int 
     """
     likely = likely_hypotheses(estimate, confidence)
     categories = [hypothesis for hypothesis in likely if isinstance(hypothesis, Catalog)]
+    alternatives = [hypothesis for hypothesis in likely_hypotheses(estimate, ALTERNATIVES_CONFIDENCE)
+                    if isinstance(hypothesis, Catalog) and hypothesis not in categories]
     if likely == [Hypothesis.NO_MATCH]:
-        return Decision("NO_MATCH")
+        return Decision("NO_MATCH", alternatives=alternatives)
     only_categories = len(categories) == len(likely)
     if categories and only_categories and len(categories) <= max_options:
-        return Decision("PROPOSE", categories)
-    return Decision("ASK", categories[:max_options], no_match_likely=likely[:1] == [Hypothesis.NO_MATCH])
+        return Decision("PROPOSE", categories, alternatives=alternatives)
+    return Decision("ASK", categories[:max_options], no_match_likely=likely[:1] == [Hypothesis.NO_MATCH],
+                    alternatives=alternatives)
 
 
 def stop_asking(decision: Decision, asked: int) -> Decision:

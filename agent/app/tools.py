@@ -14,8 +14,9 @@ from langgraph.types import Command
 
 from .client.api import Catalog, FormField
 from .client.context import ConversationContext
-from .conversation import confirmations_asked, confirmations_declined, questions_asked, user_texts
-from .decision import confirm_department, decide_with, departments, stop_asking
+from .conversation import (asked_together, confirmations_asked, confirmations_declined, questions_asked,
+                           user_texts)
+from .decision import confirm_department, decide_with, departments, stop_asking, twin_question
 from .decision.jev import jev
 
 decision_model = jev
@@ -72,12 +73,19 @@ async def find_ticket_categories(
     said = ". ".join(user_texts(messages))
     decision = confirm_department(decision, said, confirmations_asked(messages))
     decision = stop_asking(decision, questions_asked(messages))
+    # Un modulo proposto da solo con un gemello ancora possibile diventa una domanda tra i due.
+    question = None
+    twin = twin_question(decision, said, asked_together(messages))
+    if twin:
+        decision, question = twin
     result = {
         "action": decision.action,
         "categories": [candidate(category) for category in decision.categories],
     }
     if decision.action == "CONFIRM":
         result.update(departments.describe(decision.categories[0].structure_name))
+    if question:
+        result["question"] = question
     return result
 
 

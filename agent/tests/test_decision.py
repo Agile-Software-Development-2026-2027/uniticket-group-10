@@ -158,3 +158,15 @@ def test_after_a_question_a_still_unlikely_match_becomes_no_match():
     assert stop_asking(unlikely, asked=1) == Decision("NO_MATCH")
     # Un dubbio tra categorie si può chiedere ancora: la categoria giusta può essere tra quelle.
     assert stop_asking(doubt, asked=3) == doubt
+
+
+def test_the_alternatives_are_the_categories_still_needed_to_reach_97_percent():
+    # Le stime di Jev per chi deve chiudere l'Erasmus (02/12/2026).
+    studio, traineeship, avvio = make_category(4, "Studio"), make_category(5, "Traineeship"), make_category(6, "Avvio")
+    estimate = Estimate(categories=[(studio, 0.9345), (traineeship, 0.036), (avvio, 0.0128)], no_match=0.0167)
+
+    decision = decide(estimate)
+
+    assert decision == Decision("PROPOSE", [studio])
+    assert decision.alternatives == [traineeship]
+    assert decide(Estimate(categories=[(studio, 0.99), (traineeship, 0.01)])).alternatives == []

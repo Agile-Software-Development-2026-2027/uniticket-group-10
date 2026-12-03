@@ -67,6 +67,12 @@ def confirmations_asked(messages: list[AnyMessage]) -> set[int]:
             for category in decision["categories"]}
 
 
+def asked_together(messages: list[AnyMessage]) -> list[set[int]]:
+    """Le categorie di ogni domanda su cosa scegliere (`question`) già fatta, una per domanda."""
+    return [{category["id"] for category in decision["categories"]}
+            for _, decision in past_decisions(messages) if decision.get("question")]
+
+
 def confirmations_declined(messages: list[AnyMessage]) -> list[int]:
     """Le categorie di cui si è chiesta conferma e che l'utente ha rifiutato.
 

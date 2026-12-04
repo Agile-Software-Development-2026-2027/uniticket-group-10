@@ -259,6 +259,15 @@
   align-self: stretch;
   max-width: 100%;
 }
+.assistant-msg-parts {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.assistant-msg-parts > .assistant-tool-ui {
+  order: 1;
+  min-width: 0;
+}
 .assistant-msg--user {
   max-width: 88%;
   align-self: flex-end;
@@ -672,8 +681,8 @@
   font-size: 0.8125rem;
   line-height: 1.5;
 }
-.assistant-tool + .assistant-markdown,
-.assistant-markdown + .assistant-tool {
+.assistant-msg-parts > .assistant-tool ~ .assistant-markdown,
+.assistant-msg-parts > .assistant-markdown ~ .assistant-tool {
   margin-top: 1.125rem;
 }
 .assistant-tool-state {

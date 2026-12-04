@@ -122,6 +122,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         context = ConversationContext(**{**vars(context), "category_id": 12, "form_fields": {"subject": "Test"}})
 
         initial = await synchronization_node(
+        initial = await synchronization_node(
             state={"category_id": None, "form_fields": {}},
             runtime=Runtime(context=context),
         )
@@ -172,7 +173,12 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             model_dump=lambda **kwargs: {
                 "fields": [vars(field) for field in fields]
             },
+            fields=fields,
+            model_dump=lambda **kwargs: {
+                "fields": [vars(field) for field in fields]
+            },
         )
+
 
         ctx = make_conversation_context(uniticket=uniticket)
         ctx = ConversationContext(**{**vars(ctx), "category_id": 12, "form_fields": {"notes": "Nota utente"}})
@@ -185,6 +191,9 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 "messages": [
                     HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")
                 ],
+                "messages": [
+                    HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")
+                ],
             },
             context=ctx,
         )
@@ -194,16 +203,25 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             unittest.mock.call(12),
         ])
 
+        uniticket.get_form_schema.assert_has_awaits([
+            unittest.mock.call(12),
+            unittest.mock.call(12),
+        ])
+
         self.assertEqual(result["category_id"], 12)
         self.assertEqual(result["form_fields"], {"notes": "Nota utente"})
+
 
         self.assertTrue(
             any(
                 isinstance(msg, ToolMessage)
                 and "Form fields successfully updated." in msg.content
+                isinstance(msg, ToolMessage)
+                and "Form fields successfully updated." in msg.content
                 for msg in result["messages"]
             )
         )
+
 
         self.assertEqual(result["messages"][-1].content, "Campo compilato.")
 

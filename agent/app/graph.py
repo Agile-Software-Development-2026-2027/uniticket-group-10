@@ -32,6 +32,7 @@ from .guardrail.jev import jev_guard
 from .guardrail.node import HideStopped, after_guardrail, make_guardrail_node, visible
 from .llm import llm
 from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools, get_form_schema
+from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools, get_form_schema
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio
 adatto e a capire come presentare una richiesta. Non inventare i campi del modulo. Non inventare servizi, permessi o URL.
@@ -169,10 +170,32 @@ def without_none(values: dict) -> dict:
     }
 
 async def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
+def extract_initial_values(schema: dict) -> dict[str, Any]:
+    """Extract non-None initial values from top-level form fields."""
+    return {
+        field["id"]: field["initial_value"]
+        for field in schema.get("fields", [])
+        if (
+            field.get("id") is not None
+            and field.get("initial_value") is not None
+        )
+    }
+
+
+def without_none(values: dict) -> dict:
+    """Remove None while preserving False, 0 and empty strings."""
+    return {
+        key: value
+        for key, value in values.items()
+        if value is not None
+    }
+
+async def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
     category_id = runtime.context.category_id
     form_fields = runtime.context.form_fields
     previous_category_id = state.get("category_id")
 
+    if category_id is None:
     if category_id is None:
         return {
             "category_id" : category_id,

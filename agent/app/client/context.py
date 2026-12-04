@@ -32,7 +32,7 @@ class UserContext(BaseModel):
         return json.dumps({
             name: {
                 "value": value,
-                "description": type(self).model_fields[name].description,
+                "description": type(self).model_fields[name].description, # <-- Description will be passed to the agent, to help him understand che .... sono sti campi.
             } if type(self).model_fields[name].description is not None else value
             for name, value in data.items()
         }, ensure_ascii=False, indent=2)

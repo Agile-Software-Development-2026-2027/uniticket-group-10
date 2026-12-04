@@ -219,7 +219,7 @@ def create_graph(checkpointer=None, guard_model=None):
 
         context_msg = SystemMessage(
             content=(
-                f"Utente corrente: {user}. "
+                f"#Current user#\nJSON:\n{user.as_context()}\n\n"
                 f"Modulo attualmente aperto (category_id): {category_id}. "
                 f"Valori già compilati (form_fields): {form_fields}."
             )

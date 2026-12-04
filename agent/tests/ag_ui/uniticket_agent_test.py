@@ -241,6 +241,10 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 "first_name": "Mario",
                 "last_name": "Rossi",
                 "email": "mario@unical.it",
+                "taxpayer_data": {
+                    "taxpayer_id": "CCCFBA85D03L219P", "date": "1985-04-03",
+                    "gender": "male", "province": "TO", "city": "Torino", "country": "Italia",
+                },
                 "identifier": 1,
                 "is_employee": False,
             },
@@ -259,6 +263,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 headers=headers,
             )
             self.assertEqual(res1.status_code, 200)
+            self.assertEqual(captured[0].user.taxpayer_data.model_dump(), base_payload["user"]["taxpayer_data"])
             self.assertEqual(captured[0].category_id, 12)
             self.assertEqual(captured[0].form_fields, {"subject": "Ciao"})
 

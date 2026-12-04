@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from langgraph.checkpoint.memory import InMemorySaver
 
 from .client.client import UniTicketClient
-from .client.context import UserContext, ConversationContext
+from .client.context import UserContext, ConversationContext, TaxpayerData
 
 from .graph import create_graph
 from .ag_ui.agent import UniTicketAgent
@@ -58,6 +58,12 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
 
     request_data = await request.json()
     user_ctx_data = request_data.get("user") or {}
+    raw_taxpayer_data = user_ctx_data.get("taxpayer_data")
+    try:
+        taxpayer_data = TaxpayerData.model_validate(raw_taxpayer_data) if raw_taxpayer_data is not None else None
+    except Exception as error:
+        logger.exception("Failed to validate taxpayer data")
+        raise HTTPException(status_code=422, detail="Invalid conversation context") from error
 
     category_id = _to_category_id(request_data.get("category_id"))
     raw_form_fields = request_data.get("form_fields")
@@ -70,6 +76,7 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
                 first_name=user_ctx_data.get("first_name") or "",
                 last_name=user_ctx_data.get("last_name") or "",
                 email=user_ctx_data.get("email") or "",
+                taxpayer_data=taxpayer_data,
                 identifier=user_ctx_data.get("identifier") or 0,
                 is_employee=bool(user_ctx_data.get("is_employee", False)),
             )

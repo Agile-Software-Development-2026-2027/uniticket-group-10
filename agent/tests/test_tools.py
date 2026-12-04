@@ -245,9 +245,94 @@ def test_set_field_lists_the_allowed_choices_when_a_value_is_wrong():
     result, _ = run_set_field(client, "motivazione_della_rinuncia", "Sono stressato")
 
     assert result["allowed_values"] == [
-        "Motivazioni economiche",
-        "Altro (specifica nella sezione successiva)",
+        {"value": "Motivazioni economiche", "label": "Motivazioni economiche"},
+        {"value": "Altro (specifica nella sezione successiva)", "label": "Altro (specifica nella sezione successiva)"},
     ]
+
+
+def open_form(*fields):
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(category_id=10, module_id=1, fields=list(fields))
+    return client
+
+
+def degree_field() -> FormField:
+    return make_field(
+        "corso",
+        label="Corso di laurea",
+        field_type="choice",
+        constraints={"choices": [{"value": "L-31", "label": "Laurea triennale in Informatica"},
+                                 {"value": "LM-18", "label": "Laurea magistrale in Informatica"}]},
+    )
+
+
+def sent_value(result):
+    assert isinstance(result, Command), result
+    return json.loads(result.update["messages"][0].content)["value"]
+
+
+def test_set_field_takes_the_value_of_a_choice():
+    result, _ = run_set_field(open_form(degree_field()), "corso", "LM-18")
+
+    assert sent_value(result) == "LM-18"
+
+
+@pytest.mark.parametrize("value", ["Laurea magistrale in Informatica", ["LM-18"]])
+def test_set_field_rejects_a_label_or_a_list_for_a_choice(value):
+    result, _ = run_set_field(open_form(degree_field()), "corso", value)
+
+    assert result["ok"] is False
+    assert "corso" in result["error"]
+
+
+def test_set_field_gives_value_and_label_of_each_choice_when_a_label_is_sent():
+    result, _ = run_set_field(open_form(degree_field()), "corso", "Laurea magistrale in Informatica")
+
+    assert result["allowed_values"] == [
+        {"value": "L-31", "label": "Laurea triennale in Informatica"},
+        {"value": "LM-18", "label": "Laurea magistrale in Informatica"},
+    ]
+
+
+@pytest.mark.parametrize("value, expected", [(True, True), ("true", True), ("False", False), (None, None)])
+def test_set_field_sends_true_or_false_for_a_checkbox(value, expected):
+    result, _ = run_set_field(open_form(make_field("privacy", field_type="boolean")), "privacy", value)
+
+    assert sent_value(result) == expected
+
+
+@pytest.mark.parametrize("value", ["sì", 1, ["true"]])
+def test_set_field_rejects_anything_else_for_a_checkbox(value):
+    result, _ = run_set_field(open_form(make_field("privacy", field_type="boolean")), "privacy", value)
+
+    assert result["ok"] is False
+    assert "true o false" in result["error"]
+
+
+def date_field() -> FormField:
+    return make_field("nascita", field_type="date", constraints={"input_formats": ["%d/%m/%Y", "%Y-%m-%d"]})
+
+
+@pytest.mark.parametrize("value", ["31/12/2002", "2002-12-31", ""])
+def test_set_field_takes_a_date_in_a_format_of_the_form(value):
+    result, _ = run_set_field(open_form(date_field()), "nascita", value)
+
+    assert sent_value(result) == value
+
+
+@pytest.mark.parametrize("value", ["31 dicembre 2002", "12/31/2002", 20021231])
+def test_set_field_rejects_a_date_in_another_format_and_shows_the_formats(value):
+    result, _ = run_set_field(open_form(date_field()), "nascita", value)
+
+    assert result["ok"] is False
+    assert "31/12/2026" in result["error"] and "2026-12-31" in result["error"]
+
+
+def test_set_field_does_not_upload_attachments():
+    result, _ = run_set_field(open_form(make_field("allegato", field_type="file")), "allegato", "documento.pdf")
+
+    assert result["ok"] is False
+    assert "allegato" in result["error"]
 
 
 def test_set_field_rejects_field_not_in_opened_form():

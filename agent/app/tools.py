@@ -1,6 +1,7 @@
 """Strumenti che l'agente può chiamare durante la conversazione."""
 
 from asyncio import to_thread
+from datetime import datetime
 import json
 from typing import Annotated, Any
 
@@ -165,30 +166,79 @@ def _is_scalar(item: Any) -> bool:
     return isinstance(item, (str, int, float)) and not isinstance(item, bool)
 
 
-def _multiple_choice_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
-    """Porta il valore di un campo a scelta multipla in una lista di opzioni del modulo.
+# Una data e un'ora d'esempio: mostrano al modello i formati del campo meglio dei codici di strftime.
+SAMPLE_MOMENT = datetime(2026, 12, 31, 9, 30)
 
-    Il widget spunta le caselle solo se riceve una lista: un valore singolo diventa una
-    lista di un elemento. None resta None e svuota il campo.
+
+def _choice_error(field: FormField, values: list[Any]) -> dict | None:
+    """L'errore per i valori che non sono tra le opzioni del campo, con le opzioni ammesse.
+
+    Le opzioni hanno valore ed etichetta: il modello passa spesso l'etichetta, che il widget non sa applicare.
+    """
+    choices = getattr(field, "constraints", {}).get("choices")
+    if not isinstance(choices, list):
+        return None
+    options = [choice for choice in choices if isinstance(choice, dict) and "value" in choice]
+    allowed = {str(option["value"]) for option in options}
+    invalid = [item for item in values if str(item) not in allowed]
+    if not invalid:
+        return None
+    return {
+        "error": (
+            f"Valori non ammessi per il campo '{field.id}': {invalid}. "
+            "Usa il valore (value) di una delle opzioni, non la sua etichetta (label)."
+        ),
+        "allowed_values": [{"value": option["value"], "label": option.get("label")} for option in options],
+    }
+
+
+def _parses(value: str, input_format: str) -> bool:
+    try:
+        datetime.strptime(value.strip(), input_format)
+    except ValueError:
+        return False
+    return True
+
+
+def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
+    """Il valore come lo applica il widget, o l'errore da dare al modello se il campo non può prenderlo.
+
+    None svuota sempre il campo. Una scelta deve essere tra le opzioni; una scelta multipla vuole una lista
+    (un valore singolo diventa una lista di un elemento); una casella vuole true o false; date e ore devono
+    essere in uno dei formati che il modulo accetta; un allegato lo aggiunge solo l'utente.
     """
     if value is None:
         return None, None
-    values = [value] if _is_scalar(value) else value
-    if not isinstance(values, list) or not all(_is_scalar(item) for item in values):
-        return value, {"error": f"Il campo '{field.id}' vuole una lista di valori."}
-
-    choices = field.constraints.get("choices")
-    if not isinstance(choices, list):
-        return values, None
-    allowed = [choice["value"] for choice in choices if isinstance(choice, dict) and "value" in choice]
-    allowed_text = {str(item) for item in allowed}
-    invalid = [item for item in values if str(item) not in allowed_text]
-    if invalid:
+    if field.type == "multiple_choice":
+        values = [value] if _is_scalar(value) else value
+        if not isinstance(values, list) or not all(_is_scalar(item) for item in values):
+            return value, {"error": f"Il campo '{field.id}' vuole una lista di valori."}
+        return values, _choice_error(field, values)
+    if field.type == "choice":
+        if not _is_scalar(value):
+            return value, {"error": f"Il campo '{field.id}' vuole un solo valore."}
+        return value, _choice_error(field, [value])
+    if field.type == "boolean":
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            value = value.strip().lower() == "true"
+        if not isinstance(value, bool):
+            return value, {"error": f"Il campo '{field.id}' è una casella: usa true o false."}
+        return value, None
+    if field.type in ("date", "datetime", "time"):
+        formats = getattr(field, "constraints", {}).get("input_formats")
+        if value == "" or not isinstance(formats, list) or not formats:
+            return value, None
+        if isinstance(value, str) and any(_parses(value, item) for item in formats):
+            return value, None
+        examples = [SAMPLE_MOMENT.strftime(item) for item in formats]
         return value, {
-            "error": f"Valori non ammessi per il campo '{field.id}': {invalid}.",
-            "allowed_values": allowed,
+            "error": f"Il campo '{field.id}' vuole un valore in uno di questi formati, come negli esempi: {examples}."
         }
-    return values, None
+    if field.type == "file":
+        return value, {
+            "error": f"Il campo '{field.id}' è un allegato: l'assistente non può caricarlo, lo aggiunge l'utente."
+        }
+    return value, None
 
 
 @tool(parse_docstring=True)
@@ -203,7 +253,8 @@ async def set_field(
 
     Args:
         field_id: Identificativo del campo da aggiornare nel form aperto.
-        value: Valore da assegnare al campo. Per i campi multiple_choice, una lista di valori presi dalle choices.
+        value: Valore da assegnare al campo. Per choice e multiple_choice il value delle choices (per
+            multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false.
     """
     normalized_field_id = str(field_id)
     category_id = runtime.context.category_id
@@ -251,11 +302,9 @@ async def set_field(
             ],
         }
 
-    field = editable_fields[normalized_field_id]
-    if field.type == "multiple_choice":
-        value, error = _multiple_choice_value(field, value)
-        if error is not None:
-            return {"ok": False, "field_id": normalized_field_id, **error}
+    value, error = _field_value(editable_fields[normalized_field_id], value)
+    if error is not None:
+        return {"ok": False, "field_id": normalized_field_id, **error}
 
     current_fields = runtime.state.get("form_fields") or {}
 

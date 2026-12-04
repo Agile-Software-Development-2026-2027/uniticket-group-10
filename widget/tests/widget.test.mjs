@@ -170,8 +170,18 @@ test("readSetFieldResult and applyFieldValue update valid fields, emit sync upda
     ],
   });
   const privacy = new FakeInput({ name: "privacy", type: "checkbox", value: "si", checked: false });
+  // Come un input type=date del browser: un valore che non è una data ISO viene scartato.
+  const birth = new FakeInput({ name: "birth", type: "date" });
+  Object.defineProperty(birth, "value", {
+    get() {
+      return this.current ?? "";
+    },
+    set(next) {
+      this.current = /^\d{4}-\d{2}-\d{2}$/.test(next) ? next : "";
+    },
+  });
   const container = {
-    querySelectorAll: () => [subject, category, tagsA, tagsB, attachment, rooms, privacy],
+    querySelectorAll: () => [subject, category, tagsA, tagsB, attachment, rooms, privacy, birth],
   };
 
   assert.equal(applyFieldValue("subject", "Cavi HDMI", container), true);
@@ -214,4 +224,10 @@ test("readSetFieldResult and applyFieldValue update valid fields, emit sync upda
   assert.equal(applyFieldValue("attachment", "file.pdf", container), false);
   assert.equal(applyFieldValue("subject", { invalid: true }, container), false);
   assert.equal(applyFieldValue("category", "non_existent_option", container), false);
+
+  // Un valore che il campo scarta non conta come applicato; svuotarlo sì.
+  assert.equal(applyFieldValue("birth", "2002-12-31", container), true);
+  assert.equal(applyFieldValue("birth", "31/12/2002", container), false);
+  assert.equal(birth.value, "");
+  assert.equal(applyFieldValue("birth", null, container), true);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { z } from "zod";
 import { ToolFallback } from "./tool-fallback";
@@ -141,23 +141,30 @@ export function applyFieldValue(
   }
 
   if (value !== null && !isScalar(value)) return false;
-  el.value = value === null ? "" : String(value);
+  const wanted = value === null ? "" : String(value);
+  el.value = wanted;
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
+  // Un input di data, ora o numero scarta un valore che non sa leggere e resta vuoto.
+  return wanted === "" || el.value !== "";
 }
 
-/** Applica al modulo aperto il valore restituito da set_field e mostra lo stato del tool. */
+/**
+ * Applica al modulo aperto il valore restituito da set_field e mostra lo stato del tool: non riuscito se
+ * l'agente ha rifiutato il valore (ok: false) o se il modulo non ha potuto prenderlo.
+ */
 export const SetFieldTool: ToolCallMessagePartComponent = (props) => {
   const appliedKeyRef = useRef<string | null>(null);
+  const [notApplied, setNotApplied] = useState(false);
   const parsed = props.isError ? null : readSetFieldResult(props.result);
+  const refused = props.result !== undefined && parsed === null;
 
   useEffect(() => {
     if (!parsed) return;
     const key = `${props.toolCallId}:${JSON.stringify(parsed)}`;
     if (appliedKeyRef.current === key) return;
     appliedKeyRef.current = key;
-    applyFieldValue(parsed.field_id, parsed.value);
+    setNotApplied(!applyFieldValue(parsed.field_id, parsed.value));
   }, [parsed, props.toolCallId]);
 
-  return <ToolFallback {...props} />;
+  return <ToolFallback {...props} isError={Boolean(props.isError) || refused || notApplied} />;
 };

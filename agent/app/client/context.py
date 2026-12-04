@@ -1,12 +1,13 @@
 import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .api import UniTicketAPI
 
 
 class TaxpayerData(BaseModel):
+    model_config = ConfigDict(frozen=True)
     taxpayer_id: str = Field(description="The user's Italian tax code (codice fiscale)")
     date: str = Field(description="Date of birth")
     gender: Literal["male", "female"]
@@ -16,6 +17,7 @@ class TaxpayerData(BaseModel):
 
 
 class UserContext(BaseModel):
+    model_config = ConfigDict(frozen=True)
     first_name: str
     last_name: str
     email: str

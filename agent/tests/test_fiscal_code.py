@@ -61,3 +61,15 @@ def test_endpoint_rejects_invalid_taxpayer_data_before_streaming():
         })
     assert response.status_code == 422
     assert response.json()["detail"] == "Invalid conversation context"
+
+
+def test_user_and_taxpayer_data_are_immutable(taxpayer_data):
+    user = UserContext(first_name="Fabio", last_name="Caccamo", email="fabio@example.com",
+                       identifier=1, is_employee=False,
+                       taxpayer_data=TaxpayerData.model_validate(taxpayer_data))
+    with pytest.raises(ValidationError):
+        user.first_name = "Changed"
+    with pytest.raises(ValidationError):
+        user.taxpayer_data = None
+    with pytest.raises(ValidationError):
+        user.taxpayer_data.country = "Changed"

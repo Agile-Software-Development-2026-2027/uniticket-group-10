@@ -1,0 +1,55 @@
+{% extends "user/new_ticket_preload.html" %}
+{% comment %}
+Ereditiamo il markup originale e sostituiamo l'inizializzazione dei selettori:
+le scelte di struttura e categoria navigano tramite HTMX, senza ricaricare il widget.
+Lo script resta nel contenuto della pagina per essere eseguito anche dopo Indietro.
+Svuotiamo extra_scripts per escludere l'import e i callback originali, che usano
+DOMContentLoaded e window.location.href; importiamo qui autocomplete come modulo
+per caricarlo una sola volta e attendere la libreria prima di inizializzare i selettori.
+{% endcomment %}
+{% load static i18n %}
+
+{% block page_content %}
+{{ block.super }}
+<script type="module">
+import "{% static 'js/accessible-autocomplete.2.0.4.min.js' %}";
+const navigate = (url) => htmx.ajax('GET', url, {source: '#uniticket-navigation', target: 'body'});
+const structureElement = document.querySelector('#structure_slug');
+accessibleAutocomplete.enhanceSelectElement({
+    selectElement: structureElement,
+    showAllValues: true,
+    defaultValue: '',
+    placeholder: "- {% trans 'Scegli una opzione' %}- ",
+    autoselect: false,
+    showNoOptionsFound: false,
+    dropdownArrow: () => '',
+    onConfirm: (selected) => {
+        const option = Array.from(structureElement.options).find(option => option.textContent === selected);
+        if (option?.value) {
+            navigate("{% url 'uni_ticket:new_ticket_preload' %}" + encodeURIComponent(option.value) + '/');
+        }
+    }
+});
+
+{% if categorie %}
+const categoryElement = document.querySelector('#category_slug');
+accessibleAutocomplete.enhanceSelectElement({
+    selectElement: categoryElement,
+    showAllValues: true,
+    defaultValue: '',
+    placeholder: "- {% trans 'Scegli una opzione' %}- ",
+    autoselect: false,
+    showNoOptionsFound: false,
+    dropdownArrow: () => '',
+    onConfirm: (selected) => {
+        const option = Array.from(categoryElement.options).find(option => option.textContent === selected);
+        if (option?.value) {
+            navigate("{% url 'uni_ticket:new_ticket_preload' structure_slug=chosen_structure.slug %}" + encodeURIComponent(option.value) + '/');
+        }
+    }
+});
+{% endif %}
+</script>
+{% endblock page_content %}
+
+{% block extra_scripts %}{% endblock extra_scripts %}

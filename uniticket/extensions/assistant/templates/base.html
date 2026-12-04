@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
+{% block header_wrapper %}<div id="uniticket-navigation" hx-boost="true" hx-push-url="true">{{ block.super }}{% endblock header_wrapper %}
 {% block container %}
 <div id="assistant-page-content" hx-history-elt hx-history="false"> {#<--- Quando clicchiamo un ticket dentro l'assistente viene caricato il form rimpiazzando #assistant-page-content#}
     <span hidden data-assistant-module data-category-id="{% if categoria and form and user_can_open_tickets %}{{ categoria.pk }}{% endif %}"
@@ -8,10 +9,11 @@
 </div>
 {% endblock %}
 {% block bottom_scripts %}
+</div>
 {{ block.super }}
 {% if request.user.is_authenticated %}
+<script src="{% static 'js/htmx-1.9.10.min.js' %}"></script>
 <div id="assistant-root" hx-preserve> {#<--- Occhio a preserve, serve a non "ricaricare" il componente#}
-    <script src="{% static 'js/htmx-1.9.10.min.js' %}"></script>
     {% include "widget/widget.html" %}
 </div>
 {% endif %}

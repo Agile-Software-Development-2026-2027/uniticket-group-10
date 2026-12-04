@@ -134,6 +134,7 @@ Respond in the user's language."""
 
 class UniTicketState(TypedDict, total=False):
     category_id: int | None
+    form_schema: dict[str, Any] | None
     form_fields: dict[str, Any]
 
 
@@ -175,6 +176,7 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
     if category_id is None:
         return {
             "category_id" : category_id,
+            "form_schema": None,
             "form_fields" : {},
         }
 
@@ -198,6 +200,7 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
 
     return {
         "category_id" : category_id,
+        "form_schema": schema,
         "form_fields": initial_values | previous_form_fields | form_fields,
     }
 
@@ -278,14 +281,14 @@ def create_graph(checkpointer=None, guard_model=None):
 
     async def form_filler_node(state: GraphState, runtime: Runtime[ConversationContext]):
         user = runtime.context.user
-        category_id = state.get("category_id")
+        form_schema = state.get("form_schema")
         form_fields = dict(state.get("form_fields") or {})
 
         context_msg = SystemMessage(
             content=(
                 f"#Current user#\nJSON:\n{user.as_context()}\n\n"
-                f"Modulo attualmente aperto (category_id): {category_id}. "
-                f"Valori già compilati (form_fields): {form_fields}."
+                f"#Form schema#\nJSON:\n{json.dumps(form_schema, ensure_ascii=False)}\n\n"
+                f"#Already filled fields#\nJSON:\n{json.dumps(form_fields, ensure_ascii=False)}"
             )
         )
         result = await form_filler_agent.ainvoke(

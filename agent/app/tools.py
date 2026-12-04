@@ -139,7 +139,7 @@ async def validate_form(
 ) -> dict:
     """Controlla i dati raccolti per un modulo senza creare, inviare o modificare richieste.
 
-    Usare questo tool dopo aver letto il modulo con `get_form_schema` e raccolto i valori
+    Usare questo tool dopo aver letto lo schema del modulo e raccolto i valori
     dall'utente. Accetta anche dati incompleti: restituisce i campi obbligatori mancanti
     e gli errori sui valori, così si può guidare l'utente a correggerli.
     I permessi sono verificati dall'API.
@@ -251,5 +251,5 @@ async def set_field(
 # get_structures e search_ticket_categories restano disponibili ma il triage non li riceve:
 # filtrare per struttura e scegliere i candidati a mano faceva perdere il modulo giusto prima di Jev.
 triage_tools = [find_ticket_categories, get_form_schema, validate_form]
-form_filler_tools = [get_form_schema, set_field, validate_form]
+form_filler_tools = [set_field, validate_form]
 tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form]

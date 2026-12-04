@@ -47,9 +47,12 @@ class FakeFormFillerModel(BaseChatModel):
         return "fake-form-filler"
 
     def bind_tools(self, tools, **kwargs):
+        assert "get_form_schema" not in {tool.name for tool in tools}
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        assert any("#Form schema#" in str(message.content)
+                   and '"subject"' in str(message.content) for message in messages)
         if any(isinstance(m, ToolMessage) for m in messages):
             msg = AIMessage(content="Campo compilato.")
         else:
@@ -124,7 +127,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             initial,
-            {"category_id": 12, "form_fields": {"subject": "Test"}},
+            {"category_id": 12, "form_schema": {"fields": []}, "form_fields": {"subject": "Test"}},
         )
 
         context = ConversationContext(**{**vars(context), "form_fields": {"subject": ""}})
@@ -132,7 +135,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(cleared, { "category_id" : 12, "form_fields": {"subject": ""}})
+        self.assertEqual(cleared, { "category_id" : 12, "form_schema": {"fields": []}, "form_fields": {"subject": ""}})
 
         context = ConversationContext(**{**vars(context), "category_id": 99, "form_fields": {}})
         switched = await synchronization_node(
@@ -141,7 +144,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             switched,
-            {"category_id": 99, "form_fields": {}},
+            {"category_id": 99, "form_schema": {"fields": []}, "form_fields": {}},
         )
 
     async def test_create_graph_propagates_context_and_preserves_user_fields(self):

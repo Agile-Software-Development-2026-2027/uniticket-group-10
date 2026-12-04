@@ -116,8 +116,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         context = make_conversation_context(uniticket)
-        context.category_id = 12
-        context.form_fields = {"subject": "Test"}
+        context = ConversationContext(**{**vars(context), "category_id": 12, "form_fields": {"subject": "Test"}})
 
         initial = await synchronization_node(
             state={"category_id": None, "form_fields": {}},
@@ -128,15 +127,14 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             {"category_id": 12, "form_fields": {"subject": "Test"}},
         )
 
-        context.form_fields = {"subject": ""}
+        context = ConversationContext(**{**vars(context), "form_fields": {"subject": ""}})
         cleared = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
         self.assertEqual(cleared, { "category_id" : 12, "form_fields": {"subject": ""}})
 
-        context.category_id = 99
-        context.form_fields = {}
+        context = ConversationContext(**{**vars(context), "category_id": 99, "form_fields": {}})
         switched = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
@@ -174,8 +172,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         ctx = make_conversation_context(uniticket=uniticket)
-        ctx.category_id = 12
-        ctx.form_fields = {"notes": "Nota utente"}
+        ctx = ConversationContext(**{**vars(ctx), "category_id": 12, "form_fields": {"notes": "Nota utente"}})
 
         with patch.object(graph_module, "llm", FakeFormFillerModel()):
             compiled = graph_module.create_graph()

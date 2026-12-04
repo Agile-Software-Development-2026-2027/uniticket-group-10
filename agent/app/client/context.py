@@ -1,16 +1,37 @@
+import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
+from pydantic import BaseModel, Field
 
 from .api import UniTicketAPI
 
 
-@dataclass(kw_only=True)
-class UserContext:
+class TaxpayerData(BaseModel):
+    taxpayer_id: str = Field(description="The user's Italian tax code (codice fiscale)")
+    date: str = Field(description="Date of birth")
+    gender: Literal["male", "female"]
+    province: str = Field(description="Birth province (provincia di nascita) abbreviation, or EE for a birthplace outside Italy.")
+    city: str | None = Field(description="Municipality of birth (comune di nascita); null for a birthplace outside Italy.")
+    country: str = Field(description="Country of birth")
+
+
+class UserContext(BaseModel):
     first_name: str
     last_name: str
     email: str
-    identifier: int
-    is_employee: bool
+    identifier: int | None = Field(description="University registration number (matricola) of the student or employee; null when unavailable.")
+    is_employee: bool = Field(description="Whether the user is a university employee.")
+    taxpayer_data: TaxpayerData | None = Field(default=None, description="Personal and birth information decoded from the user's Italian tax code.")
+
+    def as_context(self) -> str:
+        data = self.model_dump(mode="json")
+        return json.dumps({
+            name: {
+                "value": value,
+                "description": type(self).model_fields[name].description,
+            } if type(self).model_fields[name].description is not None else value
+            for name, value in data.items()
+        }, ensure_ascii=False, indent=2)
 
 
 @dataclass(kw_only=True)

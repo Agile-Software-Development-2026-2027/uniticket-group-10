@@ -241,11 +241,26 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
     return value, None
 
 
+def _is_empty(value: Any) -> bool:
+    """Un campo senza valore: vuoto, non spuntato o senza opzioni scelte."""
+    return value is None or value is False or value == "" or value == []
+
+
+def _as_text(value: Any) -> Any:
+    """Il valore da confrontare: il browser rimanda testi, l'agente può aver scritto numeri o booleani."""
+    if isinstance(value, list):
+        return sorted(str(_as_text(item)) for item in value)
+    if isinstance(value, bool):
+        return str(value).lower()
+    return str(value).strip()
+
+
 @tool(parse_docstring=True)
 async def set_field(
     field_id: str | int,
     value: Any,
     runtime: ToolRuntime[ConversationContext],
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Aggiorna il valore di un campo nel form del ticket attualmente aperto senza inviare il ticket.
 
@@ -255,6 +270,7 @@ async def set_field(
         field_id: Identificativo del campo da aggiornare nel form aperto.
         value: Valore da assegnare al campo. Per choice e multiple_choice il value delle choices (per
             multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false.
+        overwrite: true solo se l'utente ha chiesto esplicitamente di cambiare un campo che nel modulo ha già un valore.
     """
     normalized_field_id = str(field_id)
     category_id = runtime.context.category_id
@@ -306,12 +322,22 @@ async def set_field(
     if error is not None:
         return {"ok": False, "field_id": normalized_field_id, **error}
 
-    current_fields = runtime.state.get("form_fields") or {}
+    # Il widget scrive il valore nel modulo: un campo che ha già un valore, scritto dall'utente o in un turno
+    # precedente, cambia solo se l'utente lo chiede.
+    in_form = runtime.context.form_fields.get(normalized_field_id)
+    if not overwrite and not _is_empty(in_form) and _as_text(in_form) != _as_text(value):
+        return {
+            "ok": False,
+            "field_id": normalized_field_id,
+            "current_value": in_form,
+            "error": (
+                f"Il campo '{normalized_field_id}' ha già un valore nel modulo: {in_form!r}. Cambialo solo se "
+                "l'utente te lo chiede esplicitamente: in quel caso richiama set_field con overwrite=true."
+            ),
+        }
 
-    # Prevent the agent from overwriting user filled values.
-    updated_fields = current_fields | {
-        normalized_field_id: value,
-    } | runtime.context.form_fields
+    current_fields = runtime.state.get("form_fields") or {}
+    updated_fields = current_fields | runtime.context.form_fields | {normalized_field_id: value}
 
     return Command(
         update={

@@ -67,7 +67,7 @@ def run_find(graph, found, excluded=None):
 
 
 def run_set_field(client, field_id, value, category_id=10,
-                  form_fields=None, state_form_fields=None):
+                  form_fields=None, state_form_fields=None, overwrite=False):
     context = ConversationContext(
         uniticket=client,
         user=UserContext(
@@ -88,7 +88,7 @@ def run_set_field(client, field_id, value, category_id=10,
     )
 
     result = asyncio.run(
-        tools.set_field.coroutine(field_id, value, runtime)
+        tools.set_field.coroutine(field_id, value, runtime, overwrite=overwrite)
     )
 
     return result, context
@@ -333,6 +333,55 @@ def test_set_field_does_not_upload_attachments():
 
     assert result["ok"] is False
     assert "allegato" in result["error"]
+
+
+def test_set_field_does_not_change_a_value_already_in_the_form():
+    result, _ = run_set_field(
+        open_form(make_field("email")), "email", "altro@unical.it", form_fields={"email": "mario@unical.it"}
+    )
+
+    assert result["ok"] is False
+    assert result["current_value"] == "mario@unical.it"
+    assert "overwrite=true" in result["error"]
+
+
+def test_set_field_changes_a_value_already_in_the_form_when_the_user_asks():
+    result, _ = run_set_field(
+        open_form(make_field("email")), "email", "altro@unical.it",
+        form_fields={"email": "mario@unical.it"}, overwrite=True,
+    )
+
+    assert sent_value(result) == "altro@unical.it"
+    assert result.update["form_fields"] == {"email": "altro@unical.it"}
+
+
+@pytest.mark.parametrize("in_form, value", [
+    ("", "mario@unical.it"),
+    (None, "mario@unical.it"),
+    (" mario@unical.it", "mario@unical.it"),
+])
+def test_set_field_fills_an_empty_field_or_repeats_the_same_value(in_form, value):
+    result, _ = run_set_field(open_form(make_field("email")), "email", value, form_fields={"email": in_form})
+
+    assert sent_value(result) == value
+
+
+def test_set_field_compares_choices_as_the_browser_sends_them():
+    # Il browser rimanda le caselle spuntate come lista di testi, in qualunque ordine.
+    result, _ = run_set_field(
+        open_form(reasons_field()), "motivazione_della_rinuncia",
+        ["Altro (specifica nella sezione successiva)", "Motivazioni economiche"],
+        form_fields={"motivazione_della_rinuncia": ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]},
+    )
+
+    assert isinstance(result, Command)
+
+
+def test_the_form_filler_may_ask_to_overwrite_a_field():
+    parameters = convert_to_openai_tool(tools.set_field)["function"]["parameters"]
+
+    assert set(parameters["properties"]) == {"field_id", "value", "overwrite"}
+    assert parameters["required"] == ["field_id", "value"]
 
 
 def test_set_field_rejects_field_not_in_opened_form():

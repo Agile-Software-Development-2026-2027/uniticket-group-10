@@ -225,7 +225,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             fake.run = fake_run
             return fake
 
-        mock_client = AsyncMock()
+        mock_client = AsyncMock(spec=main.UniTicketClient)
         mock_client.__aenter__.return_value = mock_client
         mock_client.__aexit__.return_value = None
 

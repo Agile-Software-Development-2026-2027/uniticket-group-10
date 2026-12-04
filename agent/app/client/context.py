@@ -1,7 +1,7 @@
 import json
-from dataclasses import dataclass, field
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from .api import UniTicketAPI
 
@@ -36,13 +36,10 @@ class UserContext(BaseModel):
         }, ensure_ascii=False, indent=2)
 
 
-@dataclass(kw_only=True)
-class ConversationContextSchema:
+class ConversationContext(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    uniticket: SkipJsonSchema[UniTicketAPI] # Il client serve a runtime, ma non è rappresentabile nello schema JSON per LangGraph.
     user: UserContext
     category_id: int | None = None
-    form_fields: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(kw_only=True)
-class ConversationContext(ConversationContextSchema):
-    uniticket: UniTicketAPI
+    form_fields: dict[str, Any] = Field(default_factory=dict)

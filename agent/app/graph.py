@@ -27,7 +27,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 
-from .client.context import ConversationContext, ConversationContextSchema
+from .client.context import ConversationContext
 from .guardrail.jev import jev_guard
 from .guardrail.node import HideStopped, after_guardrail, make_guardrail_node, visible
 from .llm import llm
@@ -195,7 +195,7 @@ def create_graph(checkpointer=None, guard_model=None):
         model=llm,
         tools=form_filler_tools,
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
-        context_schema=ConversationContextSchema,
+        context_schema=ConversationContext,
         # anche chi compila il modulo non deve leggere i messaggi fermati dal guardrail
         middleware=[HideStopped()],
     )
@@ -233,7 +233,7 @@ def create_graph(checkpointer=None, guard_model=None):
 
     workflow = StateGraph(
         GraphState,
-        context_schema=ConversationContextSchema,
+        context_schema=ConversationContext,
     )
 
     # se non ci passano un modello usiamo Jev: nei test ne passiamo uno finto

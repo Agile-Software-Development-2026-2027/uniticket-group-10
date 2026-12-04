@@ -15,7 +15,7 @@ from langgraph.prebuilt import ToolNode
 from app import tools
 from app.client.api import FormSchema, UniTicketAPI
 from app.client.client import UniTicketClient
-from app.client.context import ConversationContext, ConversationContextSchema, UserContext
+from app.client.context import ConversationContext, UserContext
 from helpers import make_category
 
 
@@ -45,7 +45,7 @@ def fetch(client, ticket_id=42):
 
 # Usa un vero ToolNode: il contesto dell'utente viene iniettato dal grafo.
 def run_tool(client, ticket_id=42):
-    workflow = StateGraph(MessagesState, context_schema=ConversationContextSchema)
+    workflow = StateGraph(MessagesState, context_schema=ConversationContext)
     workflow.add_node("tools", ToolNode([tools.get_form_schema]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)

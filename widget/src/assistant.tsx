@@ -16,6 +16,7 @@ import {
 } from "./django/use-ticket-form";
 import { assistantToolkit } from "./tools";
 import { Widget } from "./components/widget";
+import { useFollowUpSuggestions } from "./components/follow-up-suggestions";
 import "./styles/widget.css";
 
 export interface AssistantOptions {
@@ -174,8 +175,10 @@ function ActiveAssistantSession({
     [url, request, threadId],
   );
 
+  const suggestions = useFollowUpSuggestions(agent);
   const runtime = useAgUiRuntime({
     agent,
+    suggestions,
     joinStrategy: "concat-content",
     adapters: {
       threadList: {

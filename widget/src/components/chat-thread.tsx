@@ -5,6 +5,7 @@ import { AssistantMessage } from "./message/assistant-message";
 import { UserMessage } from "./message/user-message";
 import { ChatComposer } from "./chat-composer";
 import { ChatLoading } from "./chat-loading";
+import { FollowUpSuggestions } from "./follow-up-suggestions";
 
 /** Organizza la conversazione: benvenuto, messaggi, attesa, errori e composer. */
 export function ChatThread() {
@@ -29,6 +30,7 @@ export function ChatThread() {
         <ThreadPrimitive.Messages>
           {({ message }) => (message.role === "user" ? <UserMessage /> : <AssistantMessage />)}
         </ThreadPrimitive.Messages>
+        <FollowUpSuggestions />
         <ChatLoading />
         <ThreadPrimitive.ScrollToBottom
           behavior="auto"

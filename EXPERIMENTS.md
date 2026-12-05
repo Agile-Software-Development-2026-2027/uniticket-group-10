@@ -15,6 +15,9 @@ it as it is.
   Wrong forms go from **74 to 21**.
 - With the twin question too: **1070**, the best result measured.
 - Each piece alone moves only a few cases: the gain is clear only with all of them together.
+- What the benchmark measures: whether the assistant reaches the right form. The simulated user opens
+  the right card whenever it is shown and writes at most 4 messages. Differences below about 20 out of
+  1128 are within the noise between runs.
 
 ## What it changes
 
@@ -40,7 +43,10 @@ The `set_field` fixes this branch used to carry are already on `main` (#52).
 ## Dropped
 
 - A general question to choose between several forms (which department, or what differs between
-  them): it made the results worse (1035 against 1049).
+  them): no gain on the benchmark (1035 against 1049: worse in 37 cases, better in 23, not
+  significant). Most of the lost cases are conversations that ended without a form, and the benchmark
+  does not reward questions much, since its user opens the right card as soon as it is shown. Only the
+  twin question was kept.
 - Asking before searching a bare topic, HyDE, and showing the decision model more titles: no
   measurable gain.
 

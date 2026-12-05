@@ -1,4 +1,4 @@
-from django.conf import settings
+from .fiscal_code import decode_taxpayer_id
 
 from uni_ticket.settings import (
     EMPLOYEE_ATTRIBUTE_NAME,
@@ -26,6 +26,7 @@ def get_user_context(request):
             "first_name" : request.user.first_name,
             "last_name" : request.user.last_name,
             "email" : request.user.email,
+            "taxpayer_data": decode_taxpayer_id(request.user.taxpayer_id or ""),
             "identifier" : identifier,
             "is_employee" : is_employee
         }

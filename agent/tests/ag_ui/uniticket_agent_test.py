@@ -47,9 +47,12 @@ class FakeFormFillerModel(BaseChatModel):
         return "fake-form-filler"
 
     def bind_tools(self, tools, **kwargs):
+        assert "get_form_schema" not in {tool.name for tool in tools}
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        assert any("#Form schema#" in str(message.content)
+                   and '"subject"' in str(message.content) for message in messages)
         if any(isinstance(m, ToolMessage) for m in messages):
             msg = AIMessage(content="Campo compilato.")
         else:
@@ -116,8 +119,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         context = make_conversation_context(uniticket)
-        context.category_id = 12
-        context.form_fields = {"subject": "Test"}
+        context = ConversationContext(**{**vars(context), "category_id": 12, "form_fields": {"subject": "Test"}})
 
         initial = await synchronization_node(
             state={"category_id": None, "form_fields": {}},
@@ -125,25 +127,24 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             initial,
-            {"category_id": 12, "form_fields": {"subject": "Test"}},
+            {"category_id": 12, "form_schema": {"fields": []}, "form_fields": {"subject": "Test"}},
         )
 
-        context.form_fields = {"subject": ""}
+        context = ConversationContext(**{**vars(context), "form_fields": {"subject": ""}})
         cleared = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(cleared, { "category_id" : 12, "form_fields": {"subject": ""}})
+        self.assertEqual(cleared, { "category_id" : 12, "form_schema": {"fields": []}, "form_fields": {"subject": ""}})
 
-        context.category_id = 99
-        context.form_fields = {}
+        context = ConversationContext(**{**vars(context), "category_id": 99, "form_fields": {}})
         switched = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
         self.assertEqual(
             switched,
-            {"category_id": 99, "form_fields": {}},
+            {"category_id": 99, "form_schema": {"fields": []}, "form_fields": {}},
         )
 
     async def test_create_graph_propagates_context_and_preserves_user_fields(self):
@@ -174,8 +175,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         ctx = make_conversation_context(uniticket=uniticket)
-        ctx.category_id = 12
-        ctx.form_fields = {"notes": "Nota utente"}
+        ctx = ConversationContext(**{**vars(ctx), "category_id": 12, "form_fields": {"notes": "Nota utente"}})
 
         with patch.object(graph_module, "llm", FakeFormFillerModel()):
             compiled = graph_module.create_graph()
@@ -225,7 +225,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             fake.run = fake_run
             return fake
 
-        mock_client = AsyncMock()
+        mock_client = AsyncMock(spec=main.UniTicketClient)
         mock_client.__aenter__.return_value = mock_client
         mock_client.__aexit__.return_value = None
 
@@ -241,6 +241,10 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 "first_name": "Mario",
                 "last_name": "Rossi",
                 "email": "mario@unical.it",
+                "taxpayer_data": {
+                    "taxpayer_id": "CCCFBA85D03L219P", "date": "1985-04-03",
+                    "gender": "male", "province": "TO", "city": "Torino", "country": "Italia",
+                },
                 "identifier": 1,
                 "is_employee": False,
             },
@@ -259,6 +263,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 headers=headers,
             )
             self.assertEqual(res1.status_code, 200)
+            self.assertEqual(captured[0].user.taxpayer_data.model_dump(), base_payload["user"]["taxpayer_data"])
             self.assertEqual(captured[0].category_id, 12)
             self.assertEqual(captured[0].form_fields, {"subject": "Ciao"})
 

@@ -67,7 +67,7 @@ def run_find(graph, found, excluded=None):
 
 
 def run_set_field(client, field_id, value, category_id=10,
-                  form_fields=None, state_form_fields=None):
+                  form_fields=None, state_form_fields=None, overwrite=False):
     context = ConversationContext(
         uniticket=client,
         user=UserContext(
@@ -88,7 +88,7 @@ def run_set_field(client, field_id, value, category_id=10,
     )
 
     result = asyncio.run(
-        tools.set_field.coroutine(field_id, value, runtime)
+        tools.set_field.coroutine(field_id, value, runtime, overwrite=overwrite)
     )
 
     return result, context
@@ -114,13 +114,14 @@ def make_field(
     field_type: str = "email",
     required: bool = True,
     disabled: bool = False,
+    constraints: dict | None = None,
 ) -> FormField:
     return FormField(
         id=field_id,
         label=label,
         type=field_type,
         required=required,
-        constraints={},
+        constraints=constraints or {},
         initial_value=None,
         disabled=disabled,
     )
@@ -185,6 +186,202 @@ def test_set_field_updates_valid_field_in_opened_form():
     assert tool_message.tool_call_id == "call-set-field"
 
     client.get_form_schema.assert_awaited_once_with(10)
+
+
+def reasons_field() -> FormField:
+    choices = ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]
+    return make_field(
+        "motivazione_della_rinuncia",
+        label="Motivazione della rinuncia",
+        field_type="multiple_choice",
+        constraints={"choices": [{"value": c, "label": c} for c in choices]},
+    )
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("Motivazioni economiche", ["Motivazioni economiche"]),
+        (
+            ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"],
+            ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"],
+        ),
+        (None, None),
+    ],
+)
+def test_set_field_sends_a_list_for_multiple_choice(value, expected):
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10, module_id=1, fields=[reasons_field()],
+    )
+
+    result, _ = run_set_field(client, "motivazione_della_rinuncia", value)
+
+    assert isinstance(result, Command)
+    assert result.update["form_fields"] == {"motivazione_della_rinuncia": expected}
+    assert json.loads(result.update["messages"][0].content)["value"] == expected
+
+
+@pytest.mark.parametrize("value", ["Sono stressato", ["Motivazioni economiche", "Sono stressato"], {"a": 1}, True])
+def test_set_field_rejects_multiple_choice_values_outside_the_choices(value):
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10, module_id=1, fields=[reasons_field()],
+    )
+
+    result, context = run_set_field(client, "motivazione_della_rinuncia", value)
+
+    assert result["ok"] is False
+    assert "motivazione_della_rinuncia" in result["error"]
+    assert context.form_fields == {}
+
+
+def test_set_field_lists_the_allowed_choices_when_a_value_is_wrong():
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10, module_id=1, fields=[reasons_field()],
+    )
+
+    result, _ = run_set_field(client, "motivazione_della_rinuncia", "Sono stressato")
+
+    assert result["allowed_values"] == [
+        {"value": "Motivazioni economiche", "label": "Motivazioni economiche"},
+        {"value": "Altro (specifica nella sezione successiva)", "label": "Altro (specifica nella sezione successiva)"},
+    ]
+
+
+def open_form(*fields):
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(category_id=10, module_id=1, fields=list(fields))
+    return client
+
+
+def degree_field() -> FormField:
+    return make_field(
+        "corso",
+        label="Corso di laurea",
+        field_type="choice",
+        constraints={"choices": [{"value": "L-31", "label": "Laurea triennale in Informatica"},
+                                 {"value": "LM-18", "label": "Laurea magistrale in Informatica"}]},
+    )
+
+
+def sent_value(result):
+    assert isinstance(result, Command), result
+    return json.loads(result.update["messages"][0].content)["value"]
+
+
+def test_set_field_takes_the_value_of_a_choice():
+    result, _ = run_set_field(open_form(degree_field()), "corso", "LM-18")
+
+    assert sent_value(result) == "LM-18"
+
+
+@pytest.mark.parametrize("value", ["Laurea magistrale in Informatica", ["LM-18"]])
+def test_set_field_rejects_a_label_or_a_list_for_a_choice(value):
+    result, _ = run_set_field(open_form(degree_field()), "corso", value)
+
+    assert result["ok"] is False
+    assert "corso" in result["error"]
+
+
+def test_set_field_gives_value_and_label_of_each_choice_when_a_label_is_sent():
+    result, _ = run_set_field(open_form(degree_field()), "corso", "Laurea magistrale in Informatica")
+
+    assert result["allowed_values"] == [
+        {"value": "L-31", "label": "Laurea triennale in Informatica"},
+        {"value": "LM-18", "label": "Laurea magistrale in Informatica"},
+    ]
+
+
+@pytest.mark.parametrize("value, expected", [(True, True), ("true", True), ("False", False), (None, None)])
+def test_set_field_sends_true_or_false_for_a_checkbox(value, expected):
+    result, _ = run_set_field(open_form(make_field("privacy", field_type="boolean")), "privacy", value)
+
+    assert sent_value(result) == expected
+
+
+@pytest.mark.parametrize("value", ["sì", 1, ["true"]])
+def test_set_field_rejects_anything_else_for_a_checkbox(value):
+    result, _ = run_set_field(open_form(make_field("privacy", field_type="boolean")), "privacy", value)
+
+    assert result["ok"] is False
+    assert "true o false" in result["error"]
+
+
+def date_field() -> FormField:
+    return make_field("nascita", field_type="date", constraints={"input_formats": ["%d/%m/%Y", "%Y-%m-%d"]})
+
+
+@pytest.mark.parametrize("value", ["31/12/2002", "2002-12-31", ""])
+def test_set_field_takes_a_date_in_a_format_of_the_form(value):
+    result, _ = run_set_field(open_form(date_field()), "nascita", value)
+
+    assert sent_value(result) == value
+
+
+@pytest.mark.parametrize("value", ["31 dicembre 2002", "12/31/2002", 20021231])
+def test_set_field_rejects_a_date_in_another_format_and_shows_the_formats(value):
+    result, _ = run_set_field(open_form(date_field()), "nascita", value)
+
+    assert result["ok"] is False
+    assert "31/12/2026" in result["error"] and "2026-12-31" in result["error"]
+
+
+def test_set_field_does_not_upload_attachments():
+    result, _ = run_set_field(open_form(make_field("allegato", field_type="file")), "allegato", "documento.pdf")
+
+    assert result["ok"] is False
+    assert "allegato" in result["error"]
+
+
+def test_set_field_does_not_change_a_value_already_in_the_form():
+    result, _ = run_set_field(
+        open_form(make_field("email")), "email", "altro@unical.it", form_fields={"email": "mario@unical.it"}
+    )
+
+    assert result["ok"] is False
+    assert result["current_value"] == "mario@unical.it"
+    assert "overwrite=true" in result["error"]
+
+
+def test_set_field_changes_a_value_already_in_the_form_when_the_user_asks():
+    result, _ = run_set_field(
+        open_form(make_field("email")), "email", "altro@unical.it",
+        form_fields={"email": "mario@unical.it"}, overwrite=True,
+    )
+
+    assert sent_value(result) == "altro@unical.it"
+    assert result.update["form_fields"] == {"email": "altro@unical.it"}
+
+
+@pytest.mark.parametrize("in_form, value", [
+    ("", "mario@unical.it"),
+    (None, "mario@unical.it"),
+    (" mario@unical.it", "mario@unical.it"),
+])
+def test_set_field_fills_an_empty_field_or_repeats_the_same_value(in_form, value):
+    result, _ = run_set_field(open_form(make_field("email")), "email", value, form_fields={"email": in_form})
+
+    assert sent_value(result) == value
+
+
+def test_set_field_compares_choices_as_the_browser_sends_them():
+    # Il browser rimanda le caselle spuntate come lista di testi, in qualunque ordine.
+    result, _ = run_set_field(
+        open_form(reasons_field()), "motivazione_della_rinuncia",
+        ["Altro (specifica nella sezione successiva)", "Motivazioni economiche"],
+        form_fields={"motivazione_della_rinuncia": ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]},
+    )
+
+    assert isinstance(result, Command)
+
+
+def test_the_form_filler_may_ask_to_overwrite_a_field():
+    parameters = convert_to_openai_tool(tools.set_field)["function"]["parameters"]
+
+    assert set(parameters["properties"]) == {"field_id", "value", "overwrite"}
+    assert parameters["required"] == ["field_id", "value"]
 
 
 def test_set_field_rejects_field_not_in_opened_form():

@@ -1,6 +1,7 @@
 """Strumenti che l'agente può chiamare durante la conversazione."""
 
 from asyncio import to_thread
+from datetime import datetime
 import json
 from typing import Annotated, Any
 
@@ -11,6 +12,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
+from .client.api import FormField
 from .client.context import ConversationContext
 from .decision import decide_with
 from .decision.jev import jev
@@ -160,11 +162,105 @@ async def validate_form(
         return {"error": "La risposta della validazione non è valida.", "status": 502}
 
 
+def _is_scalar(item: Any) -> bool:
+    return isinstance(item, (str, int, float)) and not isinstance(item, bool)
+
+
+# Una data e un'ora d'esempio: mostrano al modello i formati del campo meglio dei codici di strftime.
+SAMPLE_MOMENT = datetime(2026, 12, 31, 9, 30)
+
+
+def _choice_error(field: FormField, values: list[Any]) -> dict | None:
+    """L'errore per i valori che non sono tra le opzioni del campo, con le opzioni ammesse.
+
+    Le opzioni hanno valore ed etichetta: il modello passa spesso l'etichetta, che il widget non sa applicare.
+    """
+    choices = getattr(field, "constraints", {}).get("choices")
+    if not isinstance(choices, list):
+        return None
+    options = [choice for choice in choices if isinstance(choice, dict) and "value" in choice]
+    allowed = {str(option["value"]) for option in options}
+    invalid = [item for item in values if str(item) not in allowed]
+    if not invalid:
+        return None
+    return {
+        "error": (
+            f"Valori non ammessi per il campo '{field.id}': {invalid}. "
+            "Usa il valore (value) di una delle opzioni, non la sua etichetta (label)."
+        ),
+        "allowed_values": [{"value": option["value"], "label": option.get("label")} for option in options],
+    }
+
+
+def _parses(value: str, input_format: str) -> bool:
+    try:
+        datetime.strptime(value.strip(), input_format)
+    except ValueError:
+        return False
+    return True
+
+
+def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
+    """Il valore come lo applica il widget, o l'errore da dare al modello se il campo non può prenderlo.
+
+    None svuota sempre il campo. Una scelta deve essere tra le opzioni; una scelta multipla vuole una lista
+    (un valore singolo diventa una lista di un elemento); una casella vuole true o false; date e ore devono
+    essere in uno dei formati che il modulo accetta; un allegato lo aggiunge solo l'utente.
+    """
+    if value is None:
+        return None, None
+    if field.type == "multiple_choice":
+        values = [value] if _is_scalar(value) else value
+        if not isinstance(values, list) or not all(_is_scalar(item) for item in values):
+            return value, {"error": f"Il campo '{field.id}' vuole una lista di valori."}
+        return values, _choice_error(field, values)
+    if field.type == "choice":
+        if not _is_scalar(value):
+            return value, {"error": f"Il campo '{field.id}' vuole un solo valore."}
+        return value, _choice_error(field, [value])
+    if field.type == "boolean":
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            value = value.strip().lower() == "true"
+        if not isinstance(value, bool):
+            return value, {"error": f"Il campo '{field.id}' è una casella: usa true o false."}
+        return value, None
+    if field.type in ("date", "datetime", "time"):
+        formats = getattr(field, "constraints", {}).get("input_formats")
+        if value == "" or not isinstance(formats, list) or not formats:
+            return value, None
+        if isinstance(value, str) and any(_parses(value, item) for item in formats):
+            return value, None
+        examples = [SAMPLE_MOMENT.strftime(item) for item in formats]
+        return value, {
+            "error": f"Il campo '{field.id}' vuole un valore in uno di questi formati, come negli esempi: {examples}."
+        }
+    if field.type == "file":
+        return value, {
+            "error": f"Il campo '{field.id}' è un allegato: l'assistente non può caricarlo, lo aggiunge l'utente."
+        }
+    return value, None
+
+
+def _is_empty(value: Any) -> bool:
+    """Un campo senza valore: vuoto, non spuntato o senza opzioni scelte."""
+    return value is None or value is False or value == "" or value == []
+
+
+def _as_text(value: Any) -> Any:
+    """Il valore da confrontare: il browser rimanda testi, l'agente può aver scritto numeri o booleani."""
+    if isinstance(value, list):
+        return sorted(str(_as_text(item)) for item in value)
+    if isinstance(value, bool):
+        return str(value).lower()
+    return str(value).strip()
+
+
 @tool(parse_docstring=True)
 async def set_field(
     field_id: str | int,
     value: Any,
     runtime: ToolRuntime[ConversationContext],
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Aggiorna il valore di un campo nel form del ticket attualmente aperto senza inviare il ticket.
 
@@ -172,7 +268,9 @@ async def set_field(
 
     Args:
         field_id: Identificativo del campo da aggiornare nel form aperto.
-        value: Valore da assegnare al campo.
+        value: Valore da assegnare al campo. Per choice e multiple_choice il value delle choices (per
+            multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false.
+        overwrite: true solo se l'utente ha chiesto esplicitamente di cambiare un campo che nel modulo ha già un valore.
     """
     normalized_field_id = str(field_id)
     category_id = runtime.context.category_id
@@ -220,12 +318,26 @@ async def set_field(
             ],
         }
 
-    current_fields = runtime.state.get("form_fields") or {}
+    value, error = _field_value(editable_fields[normalized_field_id], value)
+    if error is not None:
+        return {"ok": False, "field_id": normalized_field_id, **error}
 
-    # Prevent the agent from overwriting user filled values.
-    updated_fields = current_fields | {
-        normalized_field_id: value,
-    } | runtime.context.form_fields
+    # Il widget scrive il valore nel modulo: un campo che ha già un valore, scritto dall'utente o in un turno
+    # precedente, cambia solo se l'utente lo chiede.
+    in_form = runtime.context.form_fields.get(normalized_field_id)
+    if not overwrite and not _is_empty(in_form) and _as_text(in_form) != _as_text(value):
+        return {
+            "ok": False,
+            "field_id": normalized_field_id,
+            "current_value": in_form,
+            "error": (
+                f"Il campo '{normalized_field_id}' ha già un valore nel modulo: {in_form!r}. Cambialo solo se "
+                "l'utente te lo chiede esplicitamente: in quel caso richiama set_field con overwrite=true."
+            ),
+        }
+
+    current_fields = runtime.state.get("form_fields") or {}
+    updated_fields = current_fields | runtime.context.form_fields | {normalized_field_id: value}
 
     return Command(
         update={

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { z } from "zod";
 import { ToolFallback } from "./tool-fallback";
@@ -79,9 +79,11 @@ export function applyFieldValue(
     (el): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === "checkbox",
   );
   if (checkboxes.length === targets.length) {
-    if (checkboxes.length > 1) {
-      if (value !== null && !isScalarArray(value)) return false;
-      const wanted = new Set((value ?? []).map(String));
+    if (checkboxes.length > 1 || Array.isArray(value)) {
+      // Un gruppo di caselle vuole una lista: un valore singolo diventa una lista di un elemento.
+      const list = isScalar(value) ? [value] : value;
+      if (list !== null && !isScalarArray(list)) return false;
+      const wanted = new Set((list ?? []).map(String));
       const available = new Set(checkboxes.map((el) => el.value));
       if ([...wanted].some((item) => !available.has(item))) return false;
       checkboxes.forEach((cb) => {
@@ -115,8 +117,9 @@ export function applyFieldValue(
     const available = new Set(options.map((opt) => opt.value));
 
     if (el.multiple) {
-      if (value !== null && !isScalarArray(value)) return false;
-      const wanted = new Set((value ?? []).map(String));
+      const list = isScalar(value) ? [value] : value;
+      if (list !== null && !isScalarArray(list)) return false;
+      const wanted = new Set((list ?? []).map(String));
       if ([...wanted].some((item) => !available.has(item))) return false;
       options.forEach((opt) => {
         opt.selected = wanted.has(opt.value);
@@ -138,23 +141,30 @@ export function applyFieldValue(
   }
 
   if (value !== null && !isScalar(value)) return false;
-  el.value = value === null ? "" : String(value);
+  const wanted = value === null ? "" : String(value);
+  el.value = wanted;
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
+  // Un input di data, ora o numero scarta un valore che non sa leggere e resta vuoto.
+  return wanted === "" || el.value !== "";
 }
 
-/** Applica al modulo aperto il valore restituito da set_field e mostra lo stato del tool. */
+/**
+ * Applica al modulo aperto il valore restituito da set_field e mostra lo stato del tool: non riuscito se
+ * l'agente ha rifiutato il valore (ok: false) o se il modulo non ha potuto prenderlo.
+ */
 export const SetFieldTool: ToolCallMessagePartComponent = (props) => {
   const appliedKeyRef = useRef<string | null>(null);
+  const [notApplied, setNotApplied] = useState(false);
   const parsed = props.isError ? null : readSetFieldResult(props.result);
+  const refused = props.result !== undefined && parsed === null;
 
   useEffect(() => {
     if (!parsed) return;
     const key = `${props.toolCallId}:${JSON.stringify(parsed)}`;
     if (appliedKeyRef.current === key) return;
     appliedKeyRef.current = key;
-    applyFieldValue(parsed.field_id, parsed.value);
+    setNotApplied(!applyFieldValue(parsed.field_id, parsed.value));
   }, [parsed, props.toolCallId]);
 
-  return <ToolFallback {...props} />;
+  return <ToolFallback {...props} isError={Boolean(props.isError) || refused || notApplied} />;
 };

@@ -6,9 +6,11 @@ from uuid import uuid4
 from ag_ui.core import EventType, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from ag_ui_langgraph import LangGraphAgent
 from fastapi.testclient import TestClient
+from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
@@ -111,6 +113,33 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             received = [event async for event in cloned.run(input_data)]
 
         self.assertEqual(received, [finished])
+
+    async def test_custom_follow_up_event_is_forwarded_to_the_client(self):
+        payload = {"suggestions": [{"title": "Studente", "prompt": "Sono uno studente."}]}
+
+        async def respond(state):
+            await adispatch_custom_event("follow_up_suggestions", payload)
+            return {}
+
+        builder = StateGraph(dict)
+        builder.add_node("respond", respond)
+        builder.add_edge(START, "respond")
+        builder.add_edge("respond", END)
+        agent = UniTicketAgent(
+            name="uniticket", graph=builder.compile(checkpointer=InMemorySaver()),
+        ).for_request(self.context)
+        input_data = RunAgentInput(
+            thread_id="thread-1", run_id="run-1", messages=[],
+            state={}, tools=[], context=[], forwarded_props={},
+        )
+
+        events = [event async for event in agent.run(input_data)]
+
+        custom_events = [event for event in events if event.type == EventType.CUSTOM]
+        self.assertEqual(len(custom_events), 1)
+        self.assertEqual(custom_events[0].name, "follow_up_suggestions")
+        self.assertEqual(custom_events[0].value, payload)
+        self.assertEqual(events[-1].type, EventType.RUN_FINISHED)
 
     async def test_synchronization_node_syncs_clears_and_resets_form_fields(self):
         uniticket = AsyncMock(spec=UniTicketAPI)

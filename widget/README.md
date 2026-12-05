@@ -6,9 +6,6 @@ Ho fatto delle prove pure con l'adapter diretto a LangGraph ma è un macello, bi
 Il flusso è **widget → Django → agente**.
 Thread, messaggi, stream, stop e rigenerazione sono gestiti dall’adapter.
 
-## TODO
-- Integrare le suggestions (quick replies), ho evitato di farlo ora perché bisogna capire meglio come farlo.
-
 ## Come aggiungere un renderer personalizzato a un tool
 Il tool viene eseguito dall’agente LangGraph; il widget ne visualizza la chiamata
 con un componente React. Per aggiungere una UI dedicata, crea il renderer,

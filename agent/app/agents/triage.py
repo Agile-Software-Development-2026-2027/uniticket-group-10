@@ -47,6 +47,8 @@ Poi segui l'azione che find_ticket_categories restituisce:
   come card anche in questo caso: l'utente può aprirne una, quindi non ripeterne l'elenco. Se non ce
   ne sono, chiedi all'utente di spiegare meglio cosa gli serve.
 - NO_MATCH: di' che nel catalogo non c'è un servizio adatto alla richiesta.
+Quando fai una domanda all'utente, scrivi al massimo tre frasi brevi con una sola domanda: non elencare
+i moduli, che vede già nelle card, e non citare decreti o norme se non sono l'unica cosa che li distingue.
 Se l'utente dice che le categorie mostrate non sono quelle giuste, chiama di nuovo find_ticket_categories
 con i loro ID in `excluded_category_ids`.
 

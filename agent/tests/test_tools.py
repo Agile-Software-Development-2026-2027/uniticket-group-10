@@ -67,7 +67,7 @@ def run_find(graph, found, excluded=None):
 
 
 def run_set_field(client, field_id, value, category_id=10,
-                  form_fields=None, state_form_fields=None, overwrite=False):
+                  state_form_fields=None, overwrite=False):
     context = ConversationContext(
         uniticket=client,
         user=UserContext(
@@ -78,12 +78,12 @@ def run_set_field(client, field_id, value, category_id=10,
             is_employee=True,
         ),
         category_id=category_id,
-        form_fields=form_fields if form_fields is not None else {},
     )
 
+    current_fields = state_form_fields or {}
     runtime = SimpleNamespace(
         context=context,
-        state={"form_fields": state_form_fields or {}},
+        state={"form_fields": current_fields},
         tool_call_id="call-set-field",
     )
 
@@ -233,7 +233,7 @@ def test_set_field_rejects_multiple_choice_values_outside_the_choices(value):
 
     assert result["ok"] is False
     assert "motivazione_della_rinuncia" in result["error"]
-    assert context.form_fields == {}
+
 
 
 def test_set_field_lists_the_allowed_choices_when_a_value_is_wrong():
@@ -337,7 +337,7 @@ def test_set_field_does_not_upload_attachments():
 
 def test_set_field_does_not_change_a_value_already_in_the_form():
     result, _ = run_set_field(
-        open_form(make_field("email")), "email", "altro@unical.it", form_fields={"email": "mario@unical.it"}
+        open_form(make_field("email")), "email", "altro@unical.it", state_form_fields={"email": "mario@unical.it"}
     )
 
     assert result["ok"] is False
@@ -348,7 +348,7 @@ def test_set_field_does_not_change_a_value_already_in_the_form():
 def test_set_field_changes_a_value_already_in_the_form_when_the_user_asks():
     result, _ = run_set_field(
         open_form(make_field("email")), "email", "altro@unical.it",
-        form_fields={"email": "mario@unical.it"}, overwrite=True,
+        state_form_fields={"email": "mario@unical.it"}, overwrite=True,
     )
 
     assert sent_value(result) == "altro@unical.it"
@@ -361,7 +361,7 @@ def test_set_field_changes_a_value_already_in_the_form_when_the_user_asks():
     (" mario@unical.it", "mario@unical.it"),
 ])
 def test_set_field_fills_an_empty_field_or_repeats_the_same_value(in_form, value):
-    result, _ = run_set_field(open_form(make_field("email")), "email", value, form_fields={"email": in_form})
+    result, _ = run_set_field(open_form(make_field("email")), "email", value, state_form_fields={"email": in_form})
 
     assert sent_value(result) == value
 
@@ -371,7 +371,7 @@ def test_set_field_compares_choices_as_the_browser_sends_them():
     result, _ = run_set_field(
         open_form(reasons_field()), "motivazione_della_rinuncia",
         ["Altro (specifica nella sezione successiva)", "Motivazioni economiche"],
-        form_fields={"motivazione_della_rinuncia": ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]},
+        state_form_fields={"motivazione_della_rinuncia": ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]},
     )
 
     assert isinstance(result, Command)
@@ -399,7 +399,7 @@ def test_set_field_rejects_field_not_in_opened_form():
     assert result["ok"] is False
     assert "campo_inesistente" in result["error"]
     assert result["available_fields"][0]["id"] == "email"
-    assert context.form_fields == {}
+    
 
     client.get_form_schema.assert_awaited_once_with(10)
 
@@ -426,7 +426,7 @@ def test_set_field_rejects_disabled_field():
     assert result["ok"] is False
     assert "matricola" in result["error"]
     assert result["available_fields"] == []
-    assert context.form_fields == {}
+    
 
     client.get_form_schema.assert_awaited_once_with(10)
 

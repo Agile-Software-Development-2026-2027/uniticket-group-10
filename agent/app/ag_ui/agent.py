@@ -21,6 +21,12 @@ ALLOWED_EVENTS = {
 logger = logging.getLogger(__name__)
 
 
+def only_form_fields(state) -> dict:
+    """Dallo state del client teniamo solo form_fields, e solo se è un dizionario."""
+    fields = state.get("form_fields") if isinstance(state, dict) else None
+    return {"form_fields": dict(fields)} if isinstance(fields, dict) else {}
+
+
 class SaferAgent(LangGraphAgent):
     def __init__(self, *, allow_events: set[EventType] | None = ALLOWED_EVENTS, **kwargs):
         super().__init__(**kwargs)
@@ -40,9 +46,13 @@ class SaferAgent(LangGraphAgent):
 
     async def run(self, input: RunAgentInput):
         # questi campi li manda il client e l'adapter li usa senza controlli, quindi li svuotiamo:
-        # con nodeName si potrebbe ripartire da un nodo dopo il guardrail, e con state si potrebbero
-        # mettere nel grafo dei valori del modulo che il guardrail non ha visto
-        input = input.model_copy(update={"forwarded_props": {}, "resume": None, "state": {}})
+        # con nodeName si potrebbe ripartire da un nodo dopo il guardrail; dello state teniamo solo
+        # form_fields, che il guardrail giudica come primo nodo del grafo, prima di ogni altro uso
+        input = input.model_copy(update={
+            "forwarded_props": {},
+            "resume": None,
+            "state": only_form_fields(input.state),
+        })
         async for event in super().run(input):
             if self.allow_events is not None and event.type not in self.allow_events:
                 continue

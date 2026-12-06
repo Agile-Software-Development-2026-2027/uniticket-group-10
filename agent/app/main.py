@@ -53,6 +53,12 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
         logger.exception("Failed to map conversation context")
         raise HTTPException(status_code=422, detail="Invalid conversation context") from error
 
+    raw_form_fields = request_data.get("form_fields")
+    if context["category_id"] is not None and isinstance(raw_form_fields, dict):
+        state = dict(input_data.state) if isinstance(input_data.state, dict) else {}
+        state["form_fields"] = dict(raw_form_fields)
+        input_data = input_data.model_copy(update={"state": state})
+
     async def event_generator():
         async with UniTicketClient(session_cookie=session_cookie) as client:
             ctx = ConversationContext(uniticket=client, **context)

@@ -119,10 +119,10 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         context = make_conversation_context(uniticket)
-        context = ConversationContext(**{**vars(context), "category_id": 12, "form_fields": {"subject": "Test"}})
+        context = ConversationContext(**{**vars(context), "category_id": 12})
 
         initial = await synchronization_node(
-            state={"category_id": None, "form_fields": {}},
+            state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
         self.assertEqual(
@@ -130,14 +130,16 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             {"category_id": 12, "form_schema": {"fields": []}, "form_fields": {"subject": "Test"}},
         )
 
-        context = ConversationContext(**{**vars(context), "form_fields": {"subject": ""}})
         cleared = await synchronization_node(
-            state={"category_id": 12, "form_fields": {"subject": "Test"}},
+            state={"category_id": 12, "form_fields": {"subject": ""}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(cleared, { "category_id" : 12, "form_schema": {"fields": []}, "form_fields": {"subject": ""}})
+        self.assertEqual(
+            cleared,
+            {"category_id": 12, "form_schema": {"fields": []}, "form_fields": {"subject": ""}},
+        )
 
-        context = ConversationContext(**{**vars(context), "category_id": 99, "form_fields": {}})
+        context = ConversationContext(**{**vars(context), "category_id": 99})
         switched = await synchronization_node(
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
@@ -175,13 +177,15 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         ctx = make_conversation_context(uniticket=uniticket)
-        ctx = ConversationContext(**{**vars(ctx), "category_id": 12, "form_fields": {"notes": "Nota utente"}})
+        ctx = ConversationContext(**{**vars(ctx), "category_id": 12})
 
         with patch.object(graph_module, "llm", FakeFormFillerModel()):
             compiled = graph_module.create_graph()
 
         result = await compiled.ainvoke(
             {
+                "category_id": 12,
+                "form_fields": {"notes": "Nota utente"},
                 "messages": [
                     HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")
                 ],
@@ -210,12 +214,14 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
     def test_conversation_injects_form_fields_updates_clears_and_resets_into_context(self):
         thread_id = str(uuid4())
         captured = []
+        captured_states = []
 
         def fake_for_request(ctx):
             captured.append(ctx)
             fake = MagicMock()
 
             async def fake_run(input_data):
+                captured_states.append(input_data.state)
                 yield RunFinishedEvent(
                     type=EventType.RUN_FINISHED,
                     thread_id=input_data.thread_id,
@@ -265,7 +271,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res1.status_code, 200)
             self.assertEqual(captured[0].user.taxpayer_data.model_dump(), base_payload["user"]["taxpayer_data"])
             self.assertEqual(captured[0].category_id, 12)
-            self.assertEqual(captured[0].form_fields, {"subject": "Ciao"})
+            self.assertEqual(captured_states[0]["form_fields"], {"subject": "Ciao"})
 
             res2 = client.post(
                 "/conversation",
@@ -273,7 +279,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 headers=headers,
             )
             self.assertEqual(res2.status_code, 200)
-            self.assertEqual(captured[1].form_fields, {"subject": ""})
+            self.assertEqual(captured_states[1]["form_fields"], {"subject": ""})
 
             res3 = client.post(
                 "/conversation",
@@ -282,4 +288,4 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(res3.status_code, 200)
             self.assertEqual(captured[2].category_id, 99)
-            self.assertEqual(captured[2].form_fields, {})
+            self.assertEqual(captured_states[2]["form_fields"], {})

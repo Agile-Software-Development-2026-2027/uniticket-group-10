@@ -61,6 +61,7 @@ services:
       JEV_MAX_CANDIDATES: ${JEV_MAX_CANDIDATES:-16}
       JEV_API_KEY: ${JEV_API_KEY:-}
       JEV_TIMEOUT: ${JEV_TIMEOUT:-60}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
     depends_on:
       qdrant:
         condition: service_healthy

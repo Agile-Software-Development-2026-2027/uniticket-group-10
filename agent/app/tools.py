@@ -3,22 +3,70 @@
 from asyncio import to_thread
 from datetime import datetime
 import json
+import os
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from langchain_core.callbacks import adispatch_custom_event
-from langchain_core.tools import ToolException, tool
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langchain_core.tools import tool, ToolException
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
+from tavily import AsyncTavilyClient
 
 from .client.api import FormField
 from .client.context import ConversationContext
-from .decision import decide_with
+from .decision import belongs_elsewhere, confirm_department, decide_with, departments
 from .decision.jev import jev
+from .guardrail.node import visible
 
 decision_model = jev
+# Quello che l'assistente legge di una categoria decisa: URL e visibilità restano nel catalogo.
+CANDIDATE_FIELDS = {"id", "name", "description", "structure_id", "structure_name"}
+
+
+def _is_unical_url(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    host = parsed.hostname
+    if parsed.scheme != "https" or host is None:
+        return False
+    host = host.rstrip(".")
+    return host == "unical.it" or host.endswith(".unical.it")
+
+
+@tool(parse_docstring=True)
+async def search_unical_web(query: str) -> list[dict[str, str]]:
+    """Search official UniCal websites for university procedures, services, and acronyms.
+
+    Args:
+        query: The information to find on official UniCal websites.
+    """
+    api_key = os.getenv("TAVILY_API_KEY")
+    if not api_key:
+        raise RuntimeError("TAVILY_API_KEY is required to search UniCal websites.")
+
+    async with AsyncTavilyClient(api_key=api_key) as client:
+        payload = await client.search(
+            query=query,
+            include_domains=["unical.it"],
+            include_domains_mode="restrict",
+            max_results=5,
+            search_depth="basic",
+        )
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Tavily returned an invalid search response.")
+    return [
+        {"title": result.get("title", ""), "url": result["url"], "content": result.get("content", "")}
+        for result in payload["results"]
+        if isinstance(result, dict) and _is_unical_url(result.get("url"))
+    ]
 
 
 @tool(parse_docstring=True)
@@ -98,16 +146,56 @@ async def find_ticket_categories(
     """
     # Ricerca e decisione in un passo solo: i candidati vanno a Jev così come li ordina la ricerca,
     # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
+    # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
+    messages = visible((runtime.state or {}).get("messages", []))
+    excluded = [*(excluded_category_ids or []), *confirmations_declined(messages)]
     candidates = await runtime.context.uniticket.search_ticket_categories(
-        query, excluded_category_ids=excluded_category_ids)
+        query, excluded_category_ids=excluded or None)
     decision = await to_thread(decide_with, decision_model, query, candidates)
-    return {
+    # Una sola categoria di un dipartimento che l'utente non ha nominato diventa una conferma da chiedere:
+    # si guardano le parole dell'utente, non la query, in cui l'assistente potrebbe averlo dedotto.
+    said = ". ".join(message.text for message in messages if isinstance(message, HumanMessage))
+    decision = confirm_department(decision, said, confirmations_asked(messages))
+    result = {
         "action": decision.action,
-        "categories": [
-            category.model_dump(include={"id", "name", "description", "structure_id", "structure_name"})
-            for category in decision.categories
-        ],
+        "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],
     }
+    if decision.action == "CONFIRM":
+        result.update(departments.describe(decision.categories[0].structure_name))
+    return result
+
+
+def past_decisions(messages: list[AnyMessage]) -> list[tuple[int, dict]]:
+    """Le decisioni già prese da find_ticket_categories in questa conversazione, con la posizione del messaggio."""
+    return [(index, json.loads(message.content)) for index, message in enumerate(messages)
+            if isinstance(message, ToolMessage) and message.name == find_ticket_categories.name
+            and message.status == "success"]
+
+
+def confirmations_asked(messages: list[AnyMessage]) -> set[int]:
+    """Le categorie per cui in questa conversazione è già stata chiesta la conferma del dipartimento."""
+    return {category["id"] for _, decision in past_decisions(messages) if decision["action"] == "CONFIRM"
+            for category in decision["categories"]}
+
+
+def confirmations_declined(messages: list[AnyMessage]) -> list[int]:
+    """Le categorie di cui si è chiesta conferma a chi poi ha detto di essere di un altro dipartimento.
+
+    Non vanno riproposte: senza questo, se l'assistente ricerca senza escluderle, la stessa categoria
+    torna da sola e, a conferma già chiesta, passa per la risposta giusta. La risposta alla conferma è
+    quello che l'utente scrive prima della ricerca seguente: un corso nominato dopo, in un'altra
+    richiesta, non è un no.
+    """
+    decisions = past_decisions(messages)
+    declined = []
+    for (index, decision), (next_index, _) in zip(decisions, [*decisions[1:], (len(messages), None)]):
+        if decision["action"] != "CONFIRM":
+            continue
+        answer = ". ".join(message.text for message in messages[index + 1:next_index]
+                           if isinstance(message, HumanMessage))
+        declined += [category["id"] for category in decision["categories"]
+                     if belongs_elsewhere(category["structure_name"], answer)]
+    return declined
 
 
 @tool
@@ -405,6 +493,6 @@ async def suggest_follow_up_suggestions(suggestions: list[FollowUpSuggestion]):
 # I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
 # get_structures e search_ticket_categories restano disponibili ma il triage non li riceve:
 # filtrare per struttura e scegliere i candidati a mano faceva perdere il modulo giusto prima di Jev.
-triage_tools = [find_ticket_categories, get_form_schema, validate_form, suggest_follow_up_suggestions]
-form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions]
-tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form]
+triage_tools = [find_ticket_categories, get_form_schema, validate_form, suggest_follow_up_suggestions, search_unical_web]
+form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions, search_unical_web]
+tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web]

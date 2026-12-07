@@ -32,6 +32,7 @@
   "tool.get_structures": "Finding offices",
   "tool.search_ticket_categories": "Finding tickets",
   "tool.find_ticket_categories": "Finding tickets",
+  "tool.search_unical_web": "Searching informations on UniCal websites",
   "tool.set_field": "Filling form field",
   "Quali documenti servono?": "Which documents do I need?",
   "Come compilo questo modulo?": "How do I fill in this form?"

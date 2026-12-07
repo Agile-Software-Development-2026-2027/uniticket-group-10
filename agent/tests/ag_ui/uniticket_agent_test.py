@@ -199,7 +199,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         ])
 
         self.assertEqual(result["category_id"], 12)
-        self.assertEqual(result["form_fields"], {"notes": "Nota utente"})
+        self.assertEqual(result["form_fields"], {"notes": "Nota utente", "subject": "Acquisto cavi HDMI"})
 
         self.assertTrue(
             any(
@@ -210,6 +210,46 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result["messages"][-1].content, "Campo compilato.")
+
+    async def test_create_graph_preserves_already_filled_field_without_overwrite(self):
+        uniticket = AsyncMock(spec=UniTicketAPI)
+        fields = [
+            SimpleNamespace(
+                id="subject",
+                disabled=False,
+                label="Oggetto",
+                type="text",
+                required=True,
+            ),
+        ]
+        uniticket.get_form_schema.return_value = SimpleNamespace(
+            fields=fields,
+            model_dump=lambda **kwargs: {"fields": [vars(field) for field in fields]},
+        )
+
+        ctx = make_conversation_context(uniticket=uniticket)
+        ctx = ConversationContext(**{**vars(ctx), "category_id": 12})
+
+        with patch.object(graph_module, "llm", FakeFormFillerModel()):
+            compiled = graph_module.create_graph()
+
+        result = await compiled.ainvoke(
+            {
+                "category_id": 12,
+                "form_fields": {"subject": "Valore utente"},
+                "messages": [HumanMessage(content="Compila il modulo")],
+            },
+            context=ctx,
+        )
+
+        self.assertEqual(result["form_fields"], {"subject": "Valore utente"})
+        self.assertTrue(
+            any(
+                isinstance(msg, ToolMessage)
+                and "ha già un valore nel modulo" in msg.content
+                for msg in result["messages"]
+            )
+        )
 
     def test_conversation_injects_form_fields_updates_clears_and_resets_into_context(self):
         thread_id = str(uuid4())

@@ -142,6 +142,10 @@ class GraphState(AgentState, UniTicketState):
     pass
 
 
+class FormFillerState(AgentState):
+    form_fields: dict[str, Any]
+
+
 def route_to_agent(state: GraphState) -> str:
     category_id = state.get("category_id")
     if category_id is not None and not isinstance(category_id, bool) and category_id != "":
@@ -260,6 +264,7 @@ def create_graph(checkpointer=None, guard_model=None):
     form_filler_agent = create_agent(
         model=llm,
         tools=form_filler_tools,
+        state_schema=FormFillerState,
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
         context_schema=ConversationContext,
         # anche chi compila il modulo non deve leggere i messaggi fermati dal guardrail
@@ -291,11 +296,11 @@ def create_graph(checkpointer=None, guard_model=None):
             )
         )
         result = await form_filler_agent.ainvoke(
-            {"messages": [context_msg, *state["messages"]]},
+            {"messages": [context_msg, *state["messages"]], "form_fields": form_fields},
             context=runtime.context,
         )
         new_messages = result["messages"][len(state["messages"]) + 1:]
-        return {"messages": new_messages}
+        return {"messages": new_messages, "form_fields": result.get("form_fields", form_fields)}
 
     workflow = StateGraph(
         GraphState,

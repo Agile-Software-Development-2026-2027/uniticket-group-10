@@ -7,14 +7,13 @@ Il flusso è **widget → Django → agente**.
 Thread, messaggi, stream, stop e rigenerazione sono gestiti dall’adapter.
 
 ## Come aggiungere un renderer personalizzato a un tool
-Il tool viene eseguito dall’agente LangGraph; il widget ne visualizza la chiamata
-con un componente React. Per aggiungere una UI dedicata, crea il renderer,
-registralo con il nome esatto del tool e aggiungi le traduzioni della sua etichetta.
+Il tool viene eseguito dall’agente LangGraph. Per visualizzarne il risultato con
+un componente React, crea un renderer e registralo con il nome esatto del tool.
 
-Se non ti serve un renderer personalizzato, ma hai definito un tool basta
+Per mostrare solo il nome e lo stato della chiamata, basta
 [aggiungere l’etichetta in italiano e inglese](#3-aggiungere-letichetta-in-italiano-e-inglese).
-Senza traduzione, il tool viene mostrato con il testo generico “Attività dell’assistente”
-o “Assistant activity”, in base alla lingua del widget.
+Il widget nasconde il fallback quando manca l’etichetta tradotta. Questo vale
+anche per i renderer che delegano a `ToolFallback`.
 
 ### 1. Creare il componente
 
@@ -23,7 +22,7 @@ Crea un componente di tipo `ToolCallMessagePartComponent` in
 e lo stato della chiamata (`status`, `isError`). Durante lo streaming il risultato
 può non essere ancora disponibile.
 
-Un'esempio è [`ticket-suggestions.tsx`](src/components/tools/ticket-suggestions.tsx):
+Un esempio è [`ticket-suggestions.tsx`](src/components/tools/ticket-suggestions.tsx).
 
 
 ### 2. Registrare il renderer
@@ -37,7 +36,6 @@ export const assistantToolkit = defineToolkit({
 
 La chiave `spritz_tool` deve coincidere esattamente con il nome del tool
 LangGraph. `type: "backend"` indica che il tool viene eseguito sul server.
-I tool senza un renderer registrato vengono mostrati con `ToolFallback`.
 
 ### 3. Aggiungere l’etichetta in italiano e inglese
 
@@ -54,11 +52,8 @@ E in [`src/i18n/en.json`](src/i18n/en.json):
 
 ```json
 {
-  "tool.suggest_tickets": "Preparing a spritz"
+  "tool.spritz_tool": "Preparing a spritz"
 }
-```
-
-Se non applichi questa etichetta verrà usata quella di default.
 ```
 
 ## Sviluppo e verifica

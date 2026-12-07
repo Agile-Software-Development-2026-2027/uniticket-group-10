@@ -3,7 +3,9 @@
 from asyncio import to_thread
 from datetime import datetime
 import json
+import os
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field
@@ -18,6 +20,54 @@ from .decision import decide_with
 from .decision.jev import jev
 
 decision_model = jev
+
+
+def _is_unical_url(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    host = parsed.hostname
+    if parsed.scheme != "https" or host is None:
+        return False
+    host = host.rstrip(".")
+    return host == "unical.it" or host.endswith(".unical.it")
+
+
+@tool(parse_docstring=True)
+async def search_unical_web(query: str) -> list[dict[str, str]]:
+    """Search official UniCal websites for university procedures, services, and acronyms.
+
+    Args:
+        query: The information to find on official UniCal websites.
+    """
+    api_key = os.getenv("TAVILY_API_KEY")
+    if not api_key:
+        raise RuntimeError("TAVILY_API_KEY is required to search UniCal websites.")
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(
+            "https://api.tavily.com/search",
+            json={
+                "api_key": api_key,
+                "query": query,
+                "include_domains": ["unical.it"],
+                "include_domains_mode": "restrict",
+                "max_results": 5,
+                "search_depth": "basic",
+            },
+        )
+        response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Tavily returned an invalid search response.")
+    return [
+        {"title": result.get("title", ""), "url": result["url"], "content": result.get("content", "")}
+        for result in payload["results"]
+        if isinstance(result, dict) and _is_unical_url(result.get("url"))
+    ]
 
 
 @tool(parse_docstring=True)
@@ -362,6 +412,6 @@ async def set_field(
 # I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
 # get_structures e search_ticket_categories restano disponibili ma il triage non li riceve:
 # filtrare per struttura e scegliere i candidati a mano faceva perdere il modulo giusto prima di Jev.
-triage_tools = [find_ticket_categories, get_form_schema, validate_form]
-form_filler_tools = [set_field, validate_form]
-tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form]
+triage_tools = [find_ticket_categories, get_form_schema, validate_form, search_unical_web]
+form_filler_tools = [set_field, validate_form, search_unical_web]
+tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web]

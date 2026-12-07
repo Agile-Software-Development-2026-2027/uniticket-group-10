@@ -139,21 +139,18 @@ def test_both_agents_get_the_official_unical_web_search_tool():
 
 
 def test_unical_web_search_restricts_domains_in_tavily(monkeypatch):
-    response = httpx.Response(
-        200,
-        json={"results": [
+    client = AsyncMock()
+    client.search.return_value = {
+        "results": [
             {"title": "Official", "url": "https://demacs.unical.it/about", "content": "UniCal"},
             {"title": "UniCal root", "url": "https://unical.it/page", "content": "Official root"},
             {"title": "Lookalike", "url": "https://unical.it.example.org/page", "content": "Not UniCal"},
             {"title": "Other", "url": "https://example.org/page", "content": "External"},
             {"title": "HTTP", "url": "http://unical.it/page", "content": "Not HTTPS"},
-        ]},
-        request=httpx.Request("POST", "https://api.tavily.com/search"),
-    )
-    client = AsyncMock()
+        ]
+    }
     client.__aenter__.return_value = client
-    client.post.return_value = response
-    monkeypatch.setattr(tools.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(tools, "AsyncTavilyClient", lambda **kwargs: client)
     monkeypatch.setenv("TAVILY_API_KEY", "test-key")
 
     results = asyncio.run(tools.search_unical_web.coroutine("DeMaCS"))
@@ -162,16 +159,12 @@ def test_unical_web_search_restricts_domains_in_tavily(monkeypatch):
         {"title": "Official", "url": "https://demacs.unical.it/about", "content": "UniCal"},
         {"title": "UniCal root", "url": "https://unical.it/page", "content": "Official root"},
     ]
-    client.post.assert_awaited_once_with(
-        "https://api.tavily.com/search",
-        json={
-            "api_key": "test-key",
-            "query": "DeMaCS",
-            "include_domains": ["unical.it"],
-            "include_domains_mode": "restrict",
-            "max_results": 5,
-            "search_depth": "basic",
-        },
+    client.search.assert_awaited_once_with(
+        query="DeMaCS",
+        include_domains=["unical.it"],
+        include_domains_mode="restrict",
+        max_results=5,
+        search_depth="basic",
     )
 
 

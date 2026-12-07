@@ -13,6 +13,7 @@ from langchain_core.tools import tool
 from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
+from tavily import AsyncTavilyClient
 
 from .client.api import FormField
 from .client.context import ConversationContext
@@ -47,20 +48,14 @@ async def search_unical_web(query: str) -> list[dict[str, str]]:
     if not api_key:
         raise RuntimeError("TAVILY_API_KEY is required to search UniCal websites.")
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.post(
-            "https://api.tavily.com/search",
-            json={
-                "api_key": api_key,
-                "query": query,
-                "include_domains": ["unical.it"],
-                "include_domains_mode": "restrict",
-                "max_results": 5,
-                "search_depth": "basic",
-            },
+    async with AsyncTavilyClient(api_key=api_key) as client:
+        payload = await client.search(
+            query=query,
+            include_domains=["unical.it"],
+            include_domains_mode="restrict",
+            max_results=5,
+            search_depth="basic",
         )
-        response.raise_for_status()
-    payload = response.json()
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("Tavily returned an invalid search response.")
     return [

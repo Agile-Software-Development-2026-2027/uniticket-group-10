@@ -16,6 +16,7 @@ from .client.api import FormField
 from .client.context import ConversationContext
 from .decision import belongs_elsewhere, confirm_department, decide_with, departments
 from .decision.jev import jev
+from .guardrail.node import visible
 
 decision_model = jev
 # Quello che l'assistente legge di una categoria decisa: URL e visibilità restano nel catalogo.
@@ -99,7 +100,8 @@ async def find_ticket_categories(
     """
     # Ricerca e decisione in un passo solo: i candidati vanno a Jev così come li ordina la ricerca,
     # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
-    messages = (runtime.state or {}).get("messages", [])
+    # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
+    messages = visible((runtime.state or {}).get("messages", []))
     excluded = [*(excluded_category_ids or []), *confirmations_declined(messages)]
     candidates = await runtime.context.uniticket.search_ticket_categories(
         query, excluded_category_ids=excluded or None)

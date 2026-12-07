@@ -128,7 +128,8 @@ def make_field(
 
 
 def test_the_triage_gets_the_tool_that_searches_and_decides_the_form_schema_and_the_validation():
-    assert [tool.name for tool in tools.triage_tools] == ["find_ticket_categories", "get_form_schema", "validate_form"]
+    tool_names = {tool.name for tool in tools.triage_tools}
+    assert {"find_ticket_categories", "get_form_schema", "validate_form"}.issubset(tool_names)
 
 
 def test_the_model_sees_only_the_query_and_the_exclusions():

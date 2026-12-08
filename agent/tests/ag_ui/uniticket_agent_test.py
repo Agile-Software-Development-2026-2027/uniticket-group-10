@@ -160,6 +160,114 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_synchronization_node_syncs_current_agent(self):
+        uniticket = AsyncMock(spec=UniTicketAPI)
+        uniticket.get_form_schema.return_value = SimpleNamespace(
+            model_dump=lambda **kwargs: {"fields": []}
+        )
+
+        # Default without category id: triage agent
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": None})
+        
+        default_without_category_id = await synchronization_node(
+            state={"category_id": None},
+            runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+            default_without_category_id,
+            {
+                "current_agent" : "triage_agent",
+                "category_id": None,
+                "form_schema": None,
+                "form_fields": {}
+            },
+        )
+
+        # Default with category id: form filler agent
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
+        
+        default_with_category_id = await synchronization_node(
+            state={"category_id": None},
+            runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+            default_with_category_id,
+            {
+                "current_agent" : "form_filler_agent",
+                "category_id": 67,
+                "form_schema": {'fields': []},
+                "form_fields": {}
+            },
+        )
+
+        # Form selected: form filler agent
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
+
+        form_selected = await synchronization_node(
+            state={"category_id": None},
+            runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+            form_selected,
+            {
+                "current_agent" : "form_filler_agent",
+                "category_id": 67,
+                "form_schema": {'fields': []},
+                "form_fields": {}
+            },
+        )
+
+        # Form dismissed: triage agent
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": None})
+
+        form_dismissed = await synchronization_node(
+            state={
+                "current_agent" : "form_filler_agent",
+                "category_id": 67
+                },
+            runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+            form_dismissed,
+            {
+                "current_agent" : "triage_agent",
+                "category_id": None,
+                "form_schema": None,
+                "form_fields": {}
+            },
+        )
+
+        # Form changed: form filler agent
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
+
+        form_changed = await synchronization_node(
+            state={
+                "current_agent" : "form_filler_agent",
+                "category_id": 420
+                },
+            runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+            form_changed,
+            {
+                "current_agent" : "form_filler_agent",
+                "category_id": 67,
+                "form_schema": {'fields': []},
+                "form_fields": {}
+            },
+        )
+
+
     async def test_create_graph_propagates_context_and_preserves_user_fields(self):
         uniticket = AsyncMock(spec=UniTicketAPI)
 

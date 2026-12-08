@@ -129,7 +129,7 @@ def make_field(
 
 def test_the_triage_gets_the_tool_that_searches_and_decides_the_form_schema_and_the_validation():
     assert [tool.name for tool in tools.triage_tools] == [
-        "find_ticket_categories", "get_form_schema", "validate_form", "search_unical_web",
+        "find_ticket_categories", "get_form_schema", "validate_form", "search_unical_web", "form_filling_handoff",
     ]
 
 
@@ -491,3 +491,58 @@ def test_set_field_handles_http_error():
     assert result["ok"] is False
     assert "comunicazione" in result["error"]
     client.get_form_schema.assert_awaited_once_with(10)
+
+
+def run_handoff(tool, category_id=10):
+    context = ConversationContext(
+        uniticket=AsyncMock(spec=UniTicketAPI),
+        user=UserContext(
+            first_name="Ciccio",
+            last_name="Pasticcio",
+            email="ciccio.pasticcio@unical.it",
+            identifier=676767,
+            is_employee=True,
+        ),
+        category_id=category_id,
+    )
+
+    runtime = SimpleNamespace(
+        context=context,
+        state={
+            "messages": [
+                AIMessage(content="Pass the conversation to the appropriate agent.")
+            ]
+        },
+        tool_call_id="call-handoff",
+    )
+
+    result = asyncio.run(tool.coroutine(runtime))
+
+    return result
+
+
+def test_form_filling_handoff_updates_current_agent():
+    result = run_handoff(tools.form_filling_handoff)
+
+    assert isinstance(result, Command)
+    assert result.update["current_agent"] == "form_filler_agent"
+
+
+def test_form_filling_handoff_does_not_update_agent_without_category():
+    result = run_handoff(tools.form_filling_handoff, category_id=None)
+
+    assert result == "Handoff failed: no form has been selected."
+
+
+def test_triage_handoff_updates_current_agent():
+    result = run_handoff(tools.triage_handoff)
+
+    assert isinstance(result, Command)
+    assert result.update["current_agent"] == "triage_agent"
+
+
+def test_triage_handoff_updates_current_agent_without_category():
+    result = run_handoff(tools.triage_handoff, category_id=None)
+
+    assert isinstance(result, Command)
+    assert result.update["current_agent"] == "triage_agent"

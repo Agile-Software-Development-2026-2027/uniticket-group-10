@@ -8,9 +8,10 @@ from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
+from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
-from langchain_core.tools import tool
+from langchain_core.tools import tool, ToolException
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 from tavily import AsyncTavilyClient
@@ -491,9 +492,51 @@ async def triage_handoff(runtime: ToolRuntime[ConversationContext]):
         graph=Command.PARENT,
     )
 
+class FollowUpSuggestion(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    title: str = Field(min_length=1, max_length=32)
+    prompt: str = Field(min_length=1, max_length=300)
+
+
+class FollowUpSuggestions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    suggestions: list[FollowUpSuggestion] = Field(max_length=5)
+
+
+@tool(args_schema=FollowUpSuggestions, return_direct=True)
+async def suggest_follow_up_suggestions(suggestions: list[FollowUpSuggestion]):
+    """Show follow-up suggestions to the user as optional reply buttons.
+
+    Use this tool when you want to offer possible answers to a question you are about to ask
+    the user.
+
+    Replies must be in the user's language. Keep them distinct, concise, and relevant to the
+    question and conversation context. Do not invent information or assume facts about the user.
+    Never offer invented examples or placeholders for personal data as reply buttons.
+    When asking for street addresses, house numbers, postal codes, names, phone numbers,
+    emails, dates of birth, or identifiers, request free text instead. Only offer such
+    values as choices if the user has already supplied those exact alternatives.
+    Each suggestion contains a title shown on the button anda prompt sent as the user's message when clicked.
+
+    Do not call this tool when there are no meaningful options or the user must supply free text.
+    This only displays optional reply buttons; it does not answer the user or submit a ticket.
+    """
+    try:
+        await adispatch_custom_event("follow_up_suggestions", {
+            "suggestions": [suggestion.model_dump() for suggestion in suggestions],
+        })
+    except Exception as exc:
+        raise ToolException(
+            "Unable to emit follow-up suggestions. "
+            "Continue without reply buttons.") from exc
+
+    return True
+
 # I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
 # get_structures e search_ticket_categories restano disponibili ma il triage non li riceve:
 # filtrare per struttura e scegliere i candidati a mano faceva perdere il modulo giusto prima di Jev.
-triage_tools = [find_ticket_categories, get_form_schema, validate_form, search_unical_web, form_filling_handoff]
-form_filler_tools = [set_field, validate_form, search_unical_web, triage_handoff]
+triage_tools = [find_ticket_categories, get_form_schema, validate_form, suggest_follow_up_suggestions, search_unical_web, form_filling_handoff]
+form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions, search_unical_web, triage_handoff]
 tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web, form_filling_handoff, triage_handoff]

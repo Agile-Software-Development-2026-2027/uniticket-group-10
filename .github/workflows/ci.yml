@@ -26,6 +26,14 @@ jobs:
           python-version: "3.12"
       - name: Run agent tests
         run: pip install -r agent/requirements-dev.txt && make test-agent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: widget/package-lock.json
+      - name: Run widget tests
+        working-directory: widget
+        run: npm ci && npm test
 
       - name: Build Docker image
         run: docker compose build

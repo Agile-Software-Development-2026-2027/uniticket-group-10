@@ -15,6 +15,7 @@ export const ToolFallback: ToolCallMessagePartComponent = ({ toolName, status, i
   const t = useI18n();
   const labelKey = `tool.${toolName}`;
   const label = t(labelKey);
+  if (!label || label === labelKey) return null;
   const state =
     isError || (status.type === "incomplete" && status.reason === "error")
       ? "Non riuscita"
@@ -36,7 +37,7 @@ export const ToolFallback: ToolCallMessagePartComponent = ({ toolName, status, i
           />
         ))}
       </span>
-      <span>{label === labelKey ? t("Attività dell’assistente") : label}</span>
+      <span>{label}</span>
       <span
         className="assistant-tool-state"
         data-hidden={state !== "Interrotta"}

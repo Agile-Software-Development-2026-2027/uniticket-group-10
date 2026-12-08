@@ -26,7 +26,8 @@ Se hai già clonato la repo, inizializza i submodule prima di avviare Docker:
 git submodule update --init --recursive
 ```
 
-Il `docker-compose.yml` nella root compila il widget e avvia UniTicket e "agente":
+Il `docker-compose.yml` nella root compila il widget e avvia UniTicket e "agente".
+Per abilitare la ricerca web ufficiale, imposta `TAVILY_API_KEY` nell'ambiente o nel file `.env` root:
 
 ```bash
 docker compose up --build

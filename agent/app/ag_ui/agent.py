@@ -16,6 +16,7 @@ ALLOWED_EVENTS = {
     EventType.TOOL_CALL_START,
     EventType.TOOL_CALL_END,
     EventType.TOOL_CALL_RESULT,
+    EventType.CUSTOM,
 }
 
 logger = logging.getLogger(__name__)

@@ -90,7 +90,7 @@ export function useTicketForm() {
       const page = document.getElementById("assistant-page-content");
       if (
         event?.type === "htmx:afterSwap" &&
-        (event as CustomEvent<Detail>).detail?.target !== page
+        !(event as CustomEvent<Detail>).detail?.target?.contains(page)
       )
         return;
       const marker = page?.querySelector<HTMLElement>("[data-assistant-module]");

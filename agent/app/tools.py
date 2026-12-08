@@ -447,6 +447,50 @@ async def set_field(
         }
     )
 
+@tool(parse_docstring=True)
+async def form_filling_handoff(runtime: ToolRuntime[ConversationContext]):
+    """
+    Passa all'agente di form filling per fillare il form.
+    """
+    if runtime.context.category_id is None:
+        return "Handoff failed: no form has been selected."
+
+    last_ai_message = runtime.state["messages"][-1]
+
+    transfer_message = ToolMessage(
+        content="Transferred to form filling agent",
+        tool_call_id=runtime.tool_call_id,
+    )
+
+    return Command(
+        goto="state_sync",
+        update={
+            "current_agent" : "form_filler_agent",
+            "messages": [last_ai_message, transfer_message],
+        },
+        graph=Command.PARENT,
+    )
+
+@tool(parse_docstring=True)
+async def triage_handoff(runtime: ToolRuntime[ConversationContext]):
+    """
+    Passa all'agente di triage per cercare un nuovo form.
+    """
+    last_ai_message = runtime.state["messages"][-1]
+
+    transfer_message = ToolMessage(
+        content="Transferred to triage agent",
+        tool_call_id=runtime.tool_call_id,
+    )
+
+    return Command(
+        goto="state_sync",
+        update={
+            "current_agent" : "triage_agent",
+            "messages": [last_ai_message, transfer_message],
+        },
+        graph=Command.PARENT,
+    )
 
 class FollowUpSuggestion(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
@@ -493,6 +537,6 @@ async def suggest_follow_up_suggestions(suggestions: list[FollowUpSuggestion]):
 # I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
 # get_structures e search_ticket_categories restano disponibili ma il triage non li riceve:
 # filtrare per struttura e scegliere i candidati a mano faceva perdere il modulo giusto prima di Jev.
-triage_tools = [find_ticket_categories, get_form_schema, validate_form, suggest_follow_up_suggestions, search_unical_web]
-form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions, search_unical_web]
-tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web]
+triage_tools = [find_ticket_categories, get_form_schema, validate_form, suggest_follow_up_suggestions, search_unical_web, form_filling_handoff]
+form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions, search_unical_web, triage_handoff]
+tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web, form_filling_handoff, triage_handoff]

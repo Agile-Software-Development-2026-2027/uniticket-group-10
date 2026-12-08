@@ -129,7 +129,7 @@ def make_field(
 
 def test_the_triage_gets_the_tool_that_searches_and_decides_the_form_schema_and_the_validation():
     assert [tool.name for tool in tools.triage_tools] == [
-        "find_ticket_categories", "get_form_schema", "validate_form", "search_unical_web",
+        "find_ticket_categories", "get_form_schema", "validate_form", "search_unical_web", "form_filling_handoff",
     ]
 
 

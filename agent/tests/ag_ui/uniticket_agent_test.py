@@ -127,7 +127,11 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             initial,
-            {"category_id": 12, "form_schema": {"fields": []}, "form_fields": {"subject": "Test"}},
+            {
+                "current_agent" : "form_filler_agent",
+                "category_id": 12,
+                "form_schema": {"fields": []}, "form_fields": {"subject": "Test"},
+            },
         )
 
         context = ConversationContext(**{**vars(context), "form_fields": {"subject": ""}})
@@ -135,7 +139,12 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
-        self.assertEqual(cleared, { "category_id" : 12, "form_schema": {"fields": []}, "form_fields": {"subject": ""}})
+        self.assertEqual(cleared, {
+            "current_agent" : "form_filler_agent",
+            "category_id" : 12,
+            "form_schema": {"fields": []}, "form_fields": {"subject": ""}
+            },
+        )
 
         context = ConversationContext(**{**vars(context), "category_id": 99, "form_fields": {}})
         switched = await synchronization_node(
@@ -144,7 +153,11 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             switched,
-            {"category_id": 99, "form_schema": {"fields": []}, "form_fields": {}},
+            {
+                "current_agent" : "form_filler_agent",
+                "category_id": 99,
+                "form_schema": {"fields": []}, "form_fields": {}
+            },
         )
 
     async def test_create_graph_propagates_context_and_preserves_user_fields(self):

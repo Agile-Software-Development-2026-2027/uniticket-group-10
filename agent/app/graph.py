@@ -145,6 +145,7 @@ class UniTicketState(TypedDict, total=False):
     category_id: int | None
     form_schema: dict[str, Any] | None
     form_fields: dict[str, Any]
+    current_agent: Literal['triage_agent', 'form_filler_agent']
 
 
 class GraphState(AgentState, UniTicketState):
@@ -152,10 +153,7 @@ class GraphState(AgentState, UniTicketState):
 
 
 def route_to_agent(state: GraphState) -> str:
-    category_id = state.get("category_id")
-    if category_id is not None and not isinstance(category_id, bool) and category_id != "":
-        return "form_filler_agent"
-    return "triage_agent"
+    return state.get("current_agent") or "triage_agent"
 
 def extract_initial_values(schema: dict) -> dict[str, Any]:
     """Extract non-None initial values from top-level form fields."""
@@ -184,6 +182,7 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
 
     if category_id is None:
         return {
+            "current_agent" : "triage_agent", # If we have no form opened always fall back to the triage agent.
             "category_id" : category_id,
             "form_schema": None,
             "form_fields" : {},
@@ -201,6 +200,15 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
         else {}
     )
 
+    # Initialize the current agent if not already done.
+    current_agent = state.get("current_agent")
+
+    if current_agent is None:
+        if category_id is not None:
+            current_agent = "form_filler_agent"
+        else:
+            current_agent = "triage_agent"
+
     # If we have switched ticket do not use state fields (they are the old ones).
     if category_id != previous_category_id:
         previous_form_fields = {}
@@ -208,6 +216,7 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
         previous_form_fields = state.get("form_fields") or {}
 
     return {
+        "current_agent" : current_agent,
         "category_id" : category_id,
         "form_schema": schema,
         "form_fields": initial_values | previous_form_fields | form_fields,

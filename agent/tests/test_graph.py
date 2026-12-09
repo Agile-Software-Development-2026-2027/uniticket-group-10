@@ -6,6 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app import graph, tools
+from app.agents import triage
 from app.client.api import UniTicketAPI
 from app.client.context import ConversationContext, UserContext
 from helpers import FirstCandidateModel, make_category
@@ -104,8 +105,8 @@ def test_the_cards_are_shown_even_if_another_tool_answered_last():
 
     state = {"messages": [HumanMessage("certificato di laurea"), calls, found, schema]}
 
-    assert graph.after_tools(state) == "propose"
-    assert graph.propose(state)["messages"][0].tool_calls[0]["args"] == {"ticket_ids": [2]}
+    assert triage.after_tools(state) == "propose"
+    assert triage.propose(state)["messages"][0].tool_calls[0]["args"] == {"ticket_ids": [2]}
 
 
 def test_an_earlier_search_does_not_show_its_cards_again():
@@ -116,4 +117,4 @@ def test_an_earlier_search_does_not_show_its_cards_again():
         {"name": "suggest_tickets", "args": {"ticket_ids": [2]}, "id": "call-suggest", "type": "tool_call"}]),
         suggested]}
 
-    assert graph.after_tools(state) == "assistant"
+    assert triage.after_tools(state) == "assistant"

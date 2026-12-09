@@ -8,6 +8,8 @@ from ag_ui.core import (
     RunErrorEvent,
     RunFinishedEvent,
     RunStartedEvent,
+    StateSnapshotEvent,
+    StateDeltaEvent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
@@ -47,12 +49,17 @@ class SaferAgentTest(unittest.IsolatedAsyncioTestCase):
             ToolCallEndEvent(type=EventType.TOOL_CALL_END, tool_call_id="tool-1"),
             ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="result-1", tool_call_id="tool-1", content="[]"),
             RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id="thread-1", run_id="run-1"),
+            StateSnapshotEvent(type=EventType.STATE_SNAPSHOT,snapshot={"form_fields": {"subject": "Ciao"}},),
         ]
 
         async def events(agent, input):
             for event in allowed_events:
                 yield RawEvent(type=EventType.RAW, event={"secret": "private-data"})
                 yield event
+            yield StateDeltaEvent(
+                type=EventType.STATE_DELTA,
+                delta=[],
+            )
 
         with patch.object(LangGraphAgent, "run", events):
             received = [event async for event in self.agent.run(self.input)]
@@ -120,3 +127,42 @@ class SaferAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("PRIVATE_ERROR_CODE", serialized)
         self.assertEqual(internal_error.message, secret)
         self.assertIn(secret, logs.output[0])
+
+    async def test_run_sanitizes_client_state_and_control_fields(self):
+        client_input = self.input.model_copy(update={
+            "state": {
+                "category_id": 12,
+                "form_fields": {"subject": "Ciao"},
+                "internal_flag": True,
+            },
+            "forwarded_props": {"nodeName": "after_guardrail"},
+            "resume": [
+                {
+                    "interruptId": "interrupt-1",
+                    "status": "resolved",
+                    "payload": {"approved": True},
+                }
+            ],
+        })
+
+        captured = []
+        finished = RunFinishedEvent(
+            type=EventType.RUN_FINISHED,
+            thread_id="thread-1",
+            run_id="run-1",
+        )
+
+        async def events(agent, input):
+            captured.append(input)
+            yield finished
+
+        with patch.object(LangGraphAgent, "run", events):
+            received = [event async for event in self.agent.run(client_input)]
+
+        self.assertEqual(received, [finished])
+        self.assertEqual(
+            captured[0].state,
+            {"form_fields": {"subject": "Ciao"}},
+        )
+        self.assertEqual(captured[0].forwarded_props, {})
+        self.assertIsNone(captured[0].resume)

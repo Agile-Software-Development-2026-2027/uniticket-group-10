@@ -247,8 +247,8 @@ def without_none(values: dict) -> dict:
 
 async def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
     category_id = runtime.context.category_id
-    previous_category_id = state.get("category_id")
 
+    previous_category_id = state.get("category_id")
     if category_id is None:
         return {
             "current_agent": "triage_agent",
@@ -272,14 +272,12 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
     # Initialize the current agent if not already done.
     current_agent = state.get("current_agent")
 
-    if current_agent is None:
+    if current_agent is None or previous_category_id != category_id:
         current_agent = "form_filler_agent"
 
-    # If we have switched ticket do not use state fields (they are the old ones).
-    if previous_category_id is not None and category_id != previous_category_id:
-        previous_form_fields = {}
-    else:
-        previous_form_fields = state.get("form_fields") or {}
+    # The frontend resets fields when the selected category changes.
+    # Keep the synchronized fields, including values entered in the new form.
+    previous_form_fields = state.get("form_fields") or {}
 
     return {
         "current_agent": current_agent,

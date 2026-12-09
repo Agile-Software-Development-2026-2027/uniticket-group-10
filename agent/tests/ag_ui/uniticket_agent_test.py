@@ -179,17 +179,21 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         context = ConversationContext(**{**vars(context), "category_id": 99})
         switched = await synchronization_node(
-            state={"category_id": 12, "form_fields": {"subject": "Test"}},
-            runtime=Runtime(context=context),
+            state={
+                "category_id": 12,
+                "form_fields": {"new_subject": "Valore nuovo"},
+            },
+        runtime=Runtime(context=context),
         )
         self.assertEqual(
             switched,
-            {
-                "current_agent" : "form_filler_agent",
-                "category_id": 99,
-                "form_schema": {"fields": []}, "form_fields": {}
-            },
-        )
+        {
+            "current_agent": "form_filler_agent",
+            "category_id": 99,
+            "form_schema": {"fields": []},
+            "form_fields": {"new_subject": "Valore nuovo"},
+        },
+    )
 
     async def test_synchronization_node_syncs_current_agent(self):
         uniticket = AsyncMock(spec=UniTicketAPI)
@@ -232,6 +236,31 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 "form_fields": {}
             },
         )
+
+        # A form opened from triage must activate the form filler.
+        form_opened_from_triage = await synchronization_node(
+        state={
+            "current_agent": "triage_agent",
+            "category_id": None,
+        },
+        runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+        form_opened_from_triage["current_agent"],
+        "form_filler_agent",
+        )
+
+        # An intentional triage handoff must be preserved while the category stays open.
+        triage_handoff = await synchronization_node(
+        state={
+            "current_agent": "triage_agent",
+            "category_id": 67,
+        },
+        runtime=Runtime(context=context),
+    )
+
+        self.assertEqual(triage_handoff["current_agent"], "triage_agent")
 
         # Form selected: form filler agent
         context = make_conversation_context(uniticket)
@@ -452,9 +481,17 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             headers = {"Cookie": "sessionid=test"}
 
             res1 = client.post(
-                "/conversation",
-                json={**base_payload, "category_id": 12, "form_fields": {"subject": "Ciao"}},
-                headers=headers,
+            "/conversation",
+            json={
+                **base_payload,
+                "category_id": 999,
+                "form_fields": {"subject": "VALORE_LEGACY"},
+                "state": {
+                    "category_id": 12,
+                    "form_fields": {"subject": "Ciao"},
+                },
+            },
+            headers=headers,
             )
             self.assertEqual(res1.status_code, 200)
             self.assertEqual(captured[0].user.taxpayer_data.model_dump(), base_payload["user"]["taxpayer_data"])
@@ -463,16 +500,28 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
             res2 = client.post(
                 "/conversation",
-                json={**base_payload, "category_id": 12, "form_fields": {"subject": ""}},
+                json={
+                    **base_payload,
+                    "state": {
+                        "category_id": 12,
+                        "form_fields": {"subject": ""},
+                    },
+                },
                 headers=headers,
             )
             self.assertEqual(res2.status_code, 200)
             self.assertEqual(captured_states[1]["form_fields"], {"subject": ""})
 
             res3 = client.post(
-                "/conversation",
-                json={**base_payload, "category_id": 99, "form_fields": {}},
-                headers=headers,
+            "/conversation",
+            json={
+                **base_payload,
+                "state": {
+                    "category_id": 99,
+                    "form_fields": {},
+                },
+            },
+            headers=headers,
             )
             self.assertEqual(res3.status_code, 200)
             self.assertEqual(captured[2].category_id, 99)

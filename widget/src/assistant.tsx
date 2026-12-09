@@ -124,58 +124,50 @@ function ActiveAssistantSession({
   const [threadId, setThreadId] = useState(initialThreadId);
 
   const { selectedCategory, formFields } = useTicketFormContext();
-  const selectedCategoryRef = useRef(selectedCategory);
-  selectedCategoryRef.current = selectedCategory;
 
   const formStateRef = useRef<FormSyncState>({
     category_id: selectedCategory ? Number(selectedCategory) : null,
     form_fields: formFields,
   });
 
-  useEffect(() => {
-    const onFieldUpdate = (event: Event) => {
-      const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
-      if (!detail) return;
-      formStateRef.current = reduceFieldUpdate(formStateRef.current, detail);
-    };
-
-    document.addEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
-    return () => document.removeEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
-  }, []);
-
   const agent = useMemo(
     () =>
       new HttpAgent({
         url,
-        fetch: async (input, init) => {
-          const body = JSON.parse(String(init?.body ?? "{}"));
-          const categoryId = selectedCategoryRef.current;
-          const hasCategory =
-            categoryId !== null &&
-            categoryId !== "" &&
-            Number.isFinite(Number(categoryId));
-
-          return request(input, {
-            ...init,
-            body: JSON.stringify({
-              ...body,
-              ...(hasCategory
-                ? {
-                    category_id: Number(categoryId),
-                    form_fields: formStateRef.current.form_fields,
-                  }
-                : {
-                    form_fields: {},
-                  }),
-            }),
-          });
-        },
+        fetch: request,
         threadId,
       }),
     [url, request, threadId],
   );
 
+  // Keep the AG-UI agent state synchronized with the ticket form.
+  useEffect(() => {
+    agent.setState({
+      ...agent.state,
+      ...formStateRef.current,
+    });
+
+    const onFieldUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
+      if (!detail) return;
+
+      formStateRef.current = reduceFieldUpdate(formStateRef.current, detail);
+
+      agent.setState({
+        ...agent.state,
+        ...formStateRef.current,
+      });
+    };
+
+    document.addEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
+
+    return () => {
+      document.removeEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
+    };
+  }, [agent]);
+
   const suggestions = useFollowUpSuggestions(agent);
+
   const runtime = useAgUiRuntime({
     agent,
     suggestions,

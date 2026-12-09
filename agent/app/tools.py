@@ -461,6 +461,6 @@ async def suggest_follow_up_suggestions(suggestions: list[FollowUpSuggestion]):
     return True
 
 # I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
-triage_tools = [find_ticket_categories, get_form_schema, validate_form, suggest_follow_up_suggestions, search_unical_web, form_filling_handoff]
+triage_tools = [find_ticket_categories, get_form_schema, suggest_follow_up_suggestions, search_unical_web, form_filling_handoff]
 form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions, search_unical_web, triage_handoff]
 tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web, form_filling_handoff, triage_handoff]

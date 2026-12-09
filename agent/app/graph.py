@@ -1,4 +1,7 @@
-"""Grafo principale: controlla il turno, sincronizza lo stato e avvia l'agente attivo."""
+"""Grafo principale: controlla il turno, sincronizza lo stato e avvia l'agente attivo.
+
+Diagramma del flusso: agent/docs/GRAPH_FLOW.md.
+"""
 
 import json
 from typing import Any, Literal

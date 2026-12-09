@@ -128,12 +128,11 @@ def make_field(
     )
 
 
-def test_the_triage_gets_the_tool_that_searches_and_decides_the_form_schema_and_the_validation():
+def test_triage_has_search_schema_and_shared_tools():
     tool_names = {tool.name for tool in tools.triage_tools}
     assert {
         "find_ticket_categories",
         "get_form_schema",
-        "validate_form",
         "suggest_follow_up_suggestions",
         "search_unical_web",
         "form_filling_handoff",

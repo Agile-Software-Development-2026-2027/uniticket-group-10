@@ -1,37 +1,22 @@
-"""Grafo condiviso da FastAPI e test: routing tra agente di triage e sub-agente form-filler.
-
-Il triage (un LLM) decide a ogni giro se rispondere all'utente o chiamare find_ticket_categories, che
-cerca le categorie e fa decidere Jev cosa farne. Se la decisione porta delle categorie, il grafo chiama
-suggest_tickets con quelle (le card non dipendono da cosa ricopia l'LLM); poi il triage scrive la
-risposta seguendo l'azione decisa.
-
-    START → guardrail ─┬─ (messaggio fermato) → END
-                       └─ state_sync
-
-    state_sync ─┬─ (modulo aperto) → form_filler_agent → END
-                └─ triage_agent: assistant ─┬─ (nessun tool) → END
-                                            └─ tools ─┬─ categorie decise → propose → tools(suggest) → assistant
-                                                      └─ altrimenti       → assistant
-"""
+"""Grafo principale: controlla il turno, sincronizza lo stato e avvia l'agente attivo."""
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
+
 from typing_extensions import TypedDict
-from uuid import uuid4
 
-
-from langchain.agents import AgentState, create_agent
-from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
-from langchain_core.runnables import RunnableConfig
-from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langchain.agents import AgentState
+from langchain_core.messages import SystemMessage
+from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
+from .agents.form_filler import create_form_filler_agent
+from .agents.triage import create_triage_graph
 from .client.context import ConversationContext
 from .guardrail.jev import jev_guard
-from .guardrail.node import HideStopped, after_guardrail, make_guardrail_node, visible
+from .guardrail.node import after_guardrail, make_guardrail_node
 from .llm import llm
-from .tools import find_ticket_categories, form_filler_tools, suggest_tickets, triage_tools, get_form_schema
+from .tools import get_form_schema
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio
 adatto e a capire come presentare una richiesta. Non inventare i campi del modulo. Non inventare servizi, permessi o URL.
@@ -288,68 +273,9 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
         "form_fields": initial_values | previous_form_fields | form_fields,
     }
 
-async def call_triage_model(state: MessagesState, config: RunnableConfig) -> dict:
-    """Il triage risponde o chiama find_ticket_categories."""
-    model = llm.bind_tools(triage_tools)
-    # con visible il triage non legge i messaggi che il guardrail ha fermato nei turni prima
-    messages = [SystemMessage(content=TRIAGE_SYSTEM_PROMPT), *visible(state["messages"])]
-    response = await model.ainvoke(messages, config=config)
-    return {"messages": [response]}
-
-
-def decided_categories(messages: list[AnyMessage]) -> list[dict]:
-    """Le categorie decise da find_ticket_categories nell'ultimo giro di tool; nessuna se non è stato chiamato.
-
-    Il triage può chiamare più tool insieme: il risultato di find non è per forza l'ultimo messaggio.
-    """
-    for message in reversed(messages):
-        if not isinstance(message, ToolMessage):
-            break
-        if message.name == find_ticket_categories.name and message.status == "success":
-            return json.loads(message.content)["categories"]
-    return []
-
-
-def after_tools(state: MessagesState) -> Literal["propose", "assistant"]:
-    """Se la decisione porta delle categorie se ne mostrano le card; altrimenti si torna dal triage.
-
-    Vale anche per una domanda (ASK): l'utente che riconosce la sua richiesta tra le card la apre subito.
-    """
-    return "propose" if decided_categories(state["messages"]) else "assistant"
-
-
-def propose(state: MessagesState) -> dict:
-    """Chiama suggest_tickets con le categorie decise: la chiamata si costruisce qui, non la scrive l'LLM."""
-    ticket_ids = [category["id"] for category in decided_categories(state["messages"])]
-    call = {"name": suggest_tickets.name, "args": {"ticket_ids": ticket_ids}, "id": f"call_{uuid4().hex}",
-            "type": "tool_call"}
-    return {"messages": [AIMessage(content="", tool_calls=[call])]}
-
-
-def create_triage_graph():
-    """Il triage: l'assistente conversa e, quando serve, cerca; le card le mostra il grafo."""
-    workflow = StateGraph(MessagesState)
-    workflow.add_node("assistant", call_triage_model)
-    workflow.add_node("tools", ToolNode([*triage_tools, suggest_tickets]))
-    workflow.add_node("propose", propose)
-    workflow.add_edge(START, "assistant")
-    # Se l'assistente ha chiamato un tool si va ai tool, altrimenti il triage finisce.
-    workflow.add_conditional_edges("assistant", tools_condition)
-    workflow.add_conditional_edges("tools", after_tools)
-    workflow.add_edge("propose", "tools")
-    return workflow.compile()
-
-
 def create_graph(checkpointer=None, guard_model=None):
-    triage_agent = create_triage_graph()
-    form_filler_agent = create_agent(
-        model=llm,
-        tools=form_filler_tools,
-        system_prompt=FORM_FILLER_SYSTEM_PROMPT,
-        context_schema=ConversationContext,
-        # anche chi compila il modulo non deve leggere i messaggi fermati dal guardrail
-        middleware=[HideStopped()],
-    )
+    triage_agent = create_triage_graph(llm, TRIAGE_SYSTEM_PROMPT)
+    form_filler_agent = create_form_filler_agent(llm, FORM_FILLER_SYSTEM_PROMPT)
 
     async def triage_node(state: GraphState, runtime: Runtime[ConversationContext]):
         context_msg = SystemMessage(

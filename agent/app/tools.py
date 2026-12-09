@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from langchain_core.callbacks import adispatch_custom_event
-from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AnyMessage, ToolMessage
 from langchain_core.tools import tool, ToolException
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
@@ -18,7 +18,7 @@ from tavily import AsyncTavilyClient
 
 from .client.api import FormField
 from .client.context import ConversationContext
-from .decision import belongs_elsewhere, confirm_department, decide_with, departments, stop_asking
+from .decision import decide_with, stop_asking
 from .decision.jev import jev
 from .guardrail.node import visible
 
@@ -148,23 +148,15 @@ async def find_ticket_categories(
     # senza che l'LLM li ricopi o li scremi: scremandoli a mano perdeva il modulo giusto prima di Jev.
     # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
     messages = visible((runtime.state or {}).get("messages", []))
-    excluded = [*(excluded_category_ids or []), *confirmations_declined(messages)]
     candidates = await runtime.context.uniticket.search_ticket_categories(
-        query, excluded_category_ids=excluded or None)
+        query, excluded_category_ids=excluded_category_ids or None)
     decision = await to_thread(decide_with, decision_model, query, candidates)
-    # Una sola categoria di un dipartimento che l'utente non ha nominato diventa una conferma da chiedere:
-    # si guardano le parole dell'utente, non la query, in cui l'assistente potrebbe averlo dedotto.
-    said = ". ".join(message.text for message in messages if isinstance(message, HumanMessage))
-    decision = confirm_department(decision, said, confirmations_asked(messages))
     # Dopo una domanda non se ne fa un'altra se resta più probabile che non ci sia nulla.
     decision = stop_asking(decision, questions_asked(messages))
-    result = {
+    return {
         "action": decision.action,
         "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],
     }
-    if decision.action == "CONFIRM":
-        result.update(departments.describe(decision.categories[0].structure_name))
-    return result
 
 
 def past_decisions(messages: list[AnyMessage]) -> list[tuple[int, dict]]:
@@ -172,32 +164,6 @@ def past_decisions(messages: list[AnyMessage]) -> list[tuple[int, dict]]:
     return [(index, json.loads(message.content)) for index, message in enumerate(messages)
             if isinstance(message, ToolMessage) and message.name == find_ticket_categories.name
             and message.status == "success"]
-
-
-def confirmations_asked(messages: list[AnyMessage]) -> set[int]:
-    """Le categorie per cui in questa conversazione è già stata chiesta la conferma del dipartimento."""
-    return {category["id"] for _, decision in past_decisions(messages) if decision["action"] == "CONFIRM"
-            for category in decision["categories"]}
-
-
-def confirmations_declined(messages: list[AnyMessage]) -> list[int]:
-    """Le categorie di cui si è chiesta conferma a chi poi ha detto di essere di un altro dipartimento.
-
-    Non vanno riproposte: senza questo, se l'assistente ricerca senza escluderle, la stessa categoria
-    torna da sola e, a conferma già chiesta, passa per la risposta giusta. La risposta alla conferma è
-    quello che l'utente scrive prima della ricerca seguente: un corso nominato dopo, in un'altra
-    richiesta, non è un no.
-    """
-    decisions = past_decisions(messages)
-    declined = []
-    for (index, decision), (next_index, _) in zip(decisions, [*decisions[1:], (len(messages), None)]):
-        if decision["action"] != "CONFIRM":
-            continue
-        answer = ". ".join(message.text for message in messages[index + 1:next_index]
-                           if isinstance(message, HumanMessage))
-        declined += [category["id"] for category in decision["categories"]
-                     if belongs_elsewhere(category["structure_name"], answer)]
-    return declined
 
 
 def questions_asked(messages: list[AnyMessage]) -> int:

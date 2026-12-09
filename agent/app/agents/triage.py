@@ -10,6 +10,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
+from ..decision.departments import department_list
 from ..guardrail.node import visible
 from ..tools import find_ticket_categories, suggest_tickets, triage_tools
 
@@ -32,11 +33,15 @@ Poi segui l'azione che find_ticket_categories restituisce:
 - PROPOSE: le categorie restituite vengono mostrate all'utente come card da aprire.
   Non ripeterne l'elenco: scrivi una o due frasi e, se sono più d'una, di' in cosa differiscono
   o chiedi quale gli serve.
-- CONFIRM: la categoria restituita è riservata a un dipartimento che l'utente non ha nominato; la sua
-  card viene mostrata comunque. Non presentarla come la risposta: di' che è riservata a chi fa parte di
-  `department`, per esempio a chi studia uno dei `courses`, e chiedi se ne fa parte. Se risponde di sì,
-  digli di aprire la card. Se risponde di no, o dice il suo corso o dipartimento, chiama di nuovo
-  find_ticket_categories aggiungendo alla `query` il corso o il dipartimento che ha detto.
+  Se è una sola e la sua `structure_name` è uno dei dipartimenti elencati sotto in #Dipartimenti#, guarda
+  se l'utente ha nominato quel dipartimento o uno dei suoi corsi. Se non l'ha fatto e non gliel'hai già
+  chiesto, non presentarla come la risposta: di' che è un modulo di quel dipartimento (scrivine il nome
+  esteso), il dipartimento di corsi come alcuni dei suoi, e chiedi se è quello il dipartimento per cui gli
+  serve (per uno studente di solito è il suo; per un incarico o un'attività è quello dove la svolge). Non
+  dire che il modulo è riservato a chi fa parte del dipartimento. Se risponde di sì, digli di aprire la
+  card. Se risponde di no, o nomina un altro corso o dipartimento, chiama di nuovo find_ticket_categories
+  aggiungendo alla `query` il corso o il dipartimento che ha detto e mettendo l'ID di quella categoria in
+  `excluded_category_ids`.
 - ASK: fai una sola domanda che aiuti a scegliere tra le categorie restituite, che vengono mostrate
   come card anche in questo caso: l'utente può aprirne una, quindi non ripeterne l'elenco. Se non ce
   ne sono, chiedi all'utente di spiegare meglio cosa gli serve.
@@ -44,7 +49,11 @@ Poi segui l'azione che find_ticket_categories restituisce:
 Se l'utente dice che le categorie mostrate non sono quelle giuste, chiama di nuovo find_ticket_categories
 con i loro ID in `excluded_category_ids`.
 
-Nomina solo le categorie restituite da find_ticket_categories: non inventare servizi, permessi o URL."""
+Nomina solo le categorie restituite da find_ticket_categories: non inventare servizi, permessi o URL.
+
+#Dipartimenti#
+I dipartimenti dell'Università della Calabria, con sigla, nome esteso e corsi di studio:
+""" + department_list()
 
 
 def decided_categories(messages: list[AnyMessage]) -> list[dict]:

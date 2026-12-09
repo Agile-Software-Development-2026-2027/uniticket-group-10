@@ -67,8 +67,7 @@ def likely_hypotheses(estimate: Estimate, confidence: float = CONFIDENCE) -> lis
 class Decision:
     """Cosa fare e con quali categorie, dalla più probabile."""
 
-    # CONFIRM: una sola categoria, di un dipartimento che l'utente non ha nominato (vedi `departments`).
-    action: Literal["PROPOSE", "CONFIRM", "ASK", "NO_MATCH"]
+    action: Literal["PROPOSE", "ASK", "NO_MATCH"]
     categories: list[Catalog] = field(default_factory=list)
     # In una domanda (ASK): l'ipotesi più probabile è che nessuna categoria vada bene.
     unlikely: bool = False

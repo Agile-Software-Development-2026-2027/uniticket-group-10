@@ -563,7 +563,6 @@ def decided(action, *ids):
 
 def test_questions_are_counted_for_the_current_request_only():
     assert tools.questions_asked([decided("ASK", 1), decided("ASK", 2)]) == 2
-    assert tools.questions_asked([decided("ASK", 1), decided("CONFIRM", 2)]) == 1
     assert tools.questions_asked([decided("ASK", 1), decided("PROPOSE", 2), decided("ASK", 3)]) == 1
     assert tools.questions_asked([decided("ASK", 1), decided("NO_MATCH")]) == 0
 

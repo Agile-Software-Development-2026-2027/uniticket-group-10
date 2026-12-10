@@ -80,21 +80,26 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
 
     previous_category_id = state.get("category_id")
 
-    # Initialize the current agent if not already done or the form changed.
+    # Initialize the current agent if not already done.
     current_agent = state.get("current_agent")
 
-    if current_agent is None or previous_category_id != category_id:
-        current_agent = "form_filler_agent"
+    if current_agent is None:
+        if category_id is not None:
+            current_agent = "form_filler_agent"
+        else:
+            current_agent = "triage_agent"
 
-    # The frontend resets fields when the selected category changes.
-    # Keep the synchronized fields, including values entered in the new form.
-    previous_form_fields = state.get("form_fields") or {}
+    # If we have switched to a new ticket clear form fields.
+    form_fields = {}
+
+    if category_id == previous_category_id:
+        form_fields = state.get("form_fields") or {}
 
     return {
         "current_agent": current_agent,
         "category_id": category_id,
         "form_schema": schema,
-        "form_fields": initial_values | previous_form_fields,
+        "form_fields": initial_values | form_fields,
     }
 
 def create_graph(checkpointer=None, guard_model=None):

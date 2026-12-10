@@ -166,6 +166,20 @@ function ActiveAssistantSession({
     };
   }, [agent]);
 
+  useEffect(() => {
+    const nextCategoryId = selectedCategory ? Number(selectedCategory) : null;
+    if (formStateRef.current.category_id !== nextCategoryId) {
+      formStateRef.current = {
+        category_id: nextCategoryId,
+        form_fields: {},
+      };
+      agent.setState({
+        ...agent.state,
+        ...formStateRef.current,
+      });
+    }
+  }, [agent, selectedCategory]);
+
   const suggestions = useFollowUpSuggestions(agent);
 
   const runtime = useAgUiRuntime({

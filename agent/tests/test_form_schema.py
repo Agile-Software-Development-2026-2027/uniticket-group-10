@@ -12,7 +12,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from app import tools
+from app.tools import triage as tools
 from app.client.api import FormSchema, UniTicketAPI
 from app.client.client import UniTicketClient
 from app.client.context import ConversationContext, UserContext
@@ -99,7 +99,7 @@ def test_client_rejects_invalid_responses():
 
 # L'agente vede solo ticket_id; il tool restituisce il JSON senza perdere vincoli.
 def test_tool_is_registered_and_returns_schema():
-    assert tools.get_form_schema in tools.tools
+    assert tools.get_form_schema in tools.triage_tools
     parameters = convert_to_openai_tool(tools.get_form_schema)["function"]["parameters"]
     assert set(parameters["properties"]) == {"ticket_id"}
     client = AsyncMock(spec=UniTicketAPI)
@@ -149,5 +149,5 @@ def test_suggestions_keep_the_existing_behavior():
     assert result == {"tickets": [{"category_id": 42, "title": category.name,
                                    "structure_name": category.structure_name, "url": category.url}]}
     # suggest_tickets la chiama il grafo quando ci sono card da mostrare, non il triage.
-    assert tools.suggest_tickets in tools.tools and tools.suggest_tickets not in tools.triage_tools
+    assert tools.suggest_tickets not in tools.triage_tools
     client.get_form_schema.assert_not_called()

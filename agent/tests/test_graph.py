@@ -5,8 +5,9 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app import graph, tools
+from app import graph
 from app.agents import triage
+from app.tools import triage as tools
 from app.client.api import UniTicketAPI
 from app.client.context import ConversationContext, UserContext
 from helpers import FirstCandidateModel, make_category

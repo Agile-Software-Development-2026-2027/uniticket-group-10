@@ -8,7 +8,7 @@ import json
 
 from langchain_core.messages import AnyMessage, ToolMessage
 
-# Il tool di tools.py che cerca e decide.
+# Il tool del triage che cerca e decide.
 FIND_TOOL = "find_ticket_categories"
 
 

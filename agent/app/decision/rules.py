@@ -49,14 +49,14 @@ class DecisionModel(ABC):
         """Quanto è probabile ogni candidato, che nessuno vada bene e che l'utente abbia detto troppo poco."""
 
 
-def likely_hypotheses(estimate: Estimate, confidence: float = CONFIDENCE) -> list[Catalog | Hypothesis]:
+def likely_hypotheses(estimate: Estimate) -> list[Catalog | Hypothesis]:
     """Le ipotesi più probabili, prese dalla prima finché insieme non raggiungono la confidenza."""
     hypotheses = [*estimate.categories, (Hypothesis.NO_MATCH, estimate.no_match),
                   (Hypothesis.NEEDS_INFO, estimate.needs_info)]
     hypotheses.sort(key=lambda hypothesis: hypothesis[1], reverse=True)
     likely, total = [], 0.0
     for hypothesis, share in hypotheses:
-        if total >= confidence - TOLERANCE or share <= 0:
+        if total >= CONFIDENCE - TOLERANCE or share <= 0:
             break
         likely.append(hypothesis)
         total += share
@@ -73,19 +73,16 @@ class Decision:
     no_match_likely: bool = False
 
 
-def decide(estimate: Estimate, confidence: float = CONFIDENCE, max_options: int = MAX_OPTIONS) -> Decision:
-    """Propone se le ipotesi più probabili sono solo poche categorie, altrimenti chiede o dice che non c'è.
-
-    `max_options` è quante categorie si mostrano al massimo all'utente.
-    """
-    likely = likely_hypotheses(estimate, confidence)
+def decide(estimate: Estimate) -> Decision:
+    """Propone se le ipotesi più probabili sono solo poche categorie, altrimenti chiede o dice che non c'è."""
+    likely = likely_hypotheses(estimate)
     categories = [hypothesis for hypothesis in likely if isinstance(hypothesis, Catalog)]
     if likely == [Hypothesis.NO_MATCH]:
         return Decision("NO_MATCH")
     only_categories = len(categories) == len(likely)
-    if categories and only_categories and len(categories) <= max_options:
+    if categories and only_categories and len(categories) <= MAX_OPTIONS:
         return Decision("PROPOSE", categories)
-    return Decision("ASK", categories[:max_options], no_match_likely=likely[:1] == [Hypothesis.NO_MATCH])
+    return Decision("ASK", categories[:MAX_OPTIONS], no_match_likely=likely[:1] == [Hypothesis.NO_MATCH])
 
 
 def stop_asking(decision: Decision, asked: int) -> Decision:

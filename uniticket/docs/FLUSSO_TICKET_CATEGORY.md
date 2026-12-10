@@ -13,7 +13,7 @@ Questa indicizzazione non è ancora usata dalla ricerca dell'agente: `agent/app/
 ```text
 View originali UniTicket → save()/delete() → signal Django
     → signals.py: receiver e scelta di CategoryOperation
-    → transaction.on_commit(...)
+    → notifications.py: notify_after_commit(...) → transaction.on_commit(...)
     → notifications.py: safe_notify(operation, category_id)
     → orchestrator.py: synchronize(operation, category_id)
         CREATE/UPDATE → content.py: snapshot(category_id, "default")
@@ -29,7 +29,7 @@ View originali UniTicket → save()/delete() → signal Django
 |---|---|
 | `extensions/ticket_events/apps.py` | Importa i receiver all'avvio |
 | `extensions/ticket_events/signals.py` | Rileva i cambiamenti e prenota la chiamata dopo il commit |
-| `extensions/ticket_events/notifications.py` | Chiama l'orchestratore e registra gli errori |
+| `extensions/ticket_events/notifications.py` | Registra la chiamata dopo il commit, chiama l'orchestratore e registra gli errori |
 | `extensions/ticket_events/orchestrator.py` | Legge il contenuto salvato, genera il vettore e coordina il repository |
 | `extensions/ticket_events/content.py` | Legge i dati dal DB UniTicket e costruisce il testo |
 | `extensions/ticket_events/interfaces.py` | Definisce l'enum e i contratti dei componenti |

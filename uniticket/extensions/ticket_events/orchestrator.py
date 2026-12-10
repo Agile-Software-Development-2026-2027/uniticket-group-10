@@ -15,12 +15,9 @@ index_repository: IndexRepository = QdrantIndexRepository()
 
 
 def synchronize(operation: CategoryOperation, category_id: int) -> None:
-    if operation == CategoryOperation.CREATE:
-        action = "INDEX"
-        upsert_category(category_id)
-
-    elif operation == CategoryOperation.UPDATE:
-        action = "REINDEX"
+    """Sceglie se salvare o rimuovere il punto della categoria."""
+    if operation in (CategoryOperation.CREATE, CategoryOperation.UPDATE):
+        action = "INDEX" if operation == CategoryOperation.CREATE else "REINDEX"
         upsert_category(category_id)
 
     elif operation == CategoryOperation.DELETE:

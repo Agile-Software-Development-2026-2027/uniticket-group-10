@@ -1,8 +1,6 @@
 """Receiver permanenti per le modifiche delle categorie UniTicket."""
 import logging
-from functools import partial
 
-from django.db import transaction
 from django.db.models.signals import pre_save, post_save, pre_delete, post_delete
 from django.dispatch import receiver
 from uni_ticket.models import TicketCategory
@@ -10,7 +8,7 @@ from organizational_area.models import OrganizationalStructureOffice
 
 from .content import snapshot, office_snapshots
 from .interfaces import CategoryOperation
-from .notifications import safe_notify
+from .notifications import notify_after_commit
 
 logger = logging.getLogger("ticket_events")
 # Nome dell’attributo che conserva i vecchi dati solo in memoria.
@@ -37,30 +35,26 @@ def category_saved(sender, instance, created, using, raw=False, **kwargs):
         # Rimuove l’attributo temporaneo dopo averlo letto.
         delattr(instance, STATE)
 
-    # Django indica se è stata inserita una nuova riga.
     if created:
-        operation = CategoryOperation.CREATE
-    else:
-        # Senza il prima non può confrontare una modifica.
-        if before is None:
-            logger.warning("Stato precedente assente: category_id=%s", instance.pk)
-            return
-        # Legge dal DB i valori davvero salvati, anche se save() aggiorna pochi campi.
-        after = snapshot(instance.pk, using)
-        # Nessuna notifica se la categoria è assente o i dati osservati sono uguali.
-        if after is None or before == after:
-            return
-        operation = CategoryOperation.UPDATE
+        notify_after_commit(CategoryOperation.CREATE, instance.pk, using=using)
+        return
 
-    # Prepara operazione e ID; Django chiama safe_notify solo dopo il commit.
-    transaction.on_commit(partial(safe_notify, operation, instance.pk), using=using)
+    if before is None:
+        logger.warning("Stato precedente assente: category_id=%s", instance.pk)
+        return
+
+    # Confronta i dati salvati, anche quando save() aggiorna solo alcuni campi.
+    after = snapshot(instance.pk, using)
+    if after is None or before == after:
+        return
+    notify_after_commit(CategoryOperation.UPDATE, instance.pk, using=using)
 
 
 # Dopo la cancellazione invia DELETE con l’ID della categoria eliminata.
 @receiver(post_delete, sender=TicketCategory, dispatch_uid="ticket_events.category_deleted")
 def category_deleted(sender, instance, using, **kwargs):
     # Conserva l’ID nella chiamata prima che Django lo tolga dall’oggetto.
-    transaction.on_commit(partial(safe_notify, CategoryOperation.DELETE, instance.pk), using=using)
+    notify_after_commit(CategoryOperation.DELETE, instance.pk, using=using)
 
 
 # Prima di eliminare un ufficio legge le categorie che lo usano.
@@ -83,5 +77,4 @@ def office_deleted(sender, instance, using, **kwargs):
         current_state = snapshot(category_id, using)
         # Notifica solo le categorie ancora presenti e con dati cambiati.
         if current_state is not None and previous_state != current_state:
-            # Conserva questo ID per la chiamata che avverrà al commit.
-            transaction.on_commit(partial(safe_notify, CategoryOperation.UPDATE, category_id), using=using)
+            notify_after_commit(CategoryOperation.UPDATE, category_id, using=using)

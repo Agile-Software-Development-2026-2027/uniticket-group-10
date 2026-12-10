@@ -33,6 +33,8 @@ class GraphState(AgentState, UniTicketState):
     pass
 
 
+
+
 def route_to_agent(state: GraphState) -> str:
     return state.get("current_agent") or "triage_agent"
 
@@ -58,15 +60,13 @@ def without_none(values: dict) -> dict:
 
 async def synchronization_node(state: GraphState, runtime: Runtime[ConversationContext]):
     category_id = runtime.context.category_id
-    form_fields = runtime.context.form_fields
-    previous_category_id = state.get("category_id")
 
     if category_id is None:
         return {
-            "current_agent" : "triage_agent", # If we have no form opened always fall back to the triage agent.
-            "category_id" : category_id,
+            "current_agent": "triage_agent",
+            "category_id": category_id,
             "form_schema": None,
-            "form_fields" : {},
+            "form_fields": {},
         }
 
     # Get initial field values.
@@ -81,26 +81,28 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
         else {}
     )
 
-    # Initialize the current agent if not already done.
+    previous_category_id = state.get("category_id")
+
+    # Initialize the current agent or activate the filler when opening a different form.
     current_agent = state.get("current_agent")
 
-    if current_agent is None:
-        if category_id is not None:
-            current_agent = "form_filler_agent"
-        else:
-            current_agent = "triage_agent"
+    if current_agent is None or category_id != previous_category_id:
+        current_agent = "form_filler_agent"
 
-    # If we have switched ticket do not use state fields (they are the old ones).
-    if category_id != previous_category_id:
-        previous_form_fields = {}
+    # If we have switched to a new ticket clear form fields.
+    form_fields = {}
+
+    if previous_category_id is None or category_id == previous_category_id:
+        form_fields = state.get("form_fields") or {}
     else:
-        previous_form_fields = state.get("form_fields") or {}
+        # Switching tickets activates the form field.
+        current_agent = "form_filler_agent"
 
     return {
-        "current_agent" : current_agent,
-        "category_id" : category_id,
+        "current_agent": current_agent,
+        "category_id": category_id,
         "form_schema": schema,
-        "form_fields": initial_values | previous_form_fields | form_fields,
+        "form_fields": initial_values | form_fields,
     }
 
 def create_graph(checkpointer=None, guard_model=None):
@@ -132,11 +134,11 @@ def create_graph(checkpointer=None, guard_model=None):
             )
         )
         result = await form_filler_agent.ainvoke(
-            {"messages": [context_msg, *state["messages"]]},
+            {"messages": [context_msg, *state["messages"]], "form_fields": form_fields},
             context=runtime.context,
         )
         new_messages = result["messages"][len(state["messages"]) + 1:]
-        return {"messages": new_messages}
+        return {"messages": new_messages, "form_fields": result.get("form_fields", form_fields)}
 
     workflow = StateGraph(
         GraphState,

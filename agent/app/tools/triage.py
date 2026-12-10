@@ -1,0 +1,128 @@
+"""Tool per cercare e proporre le tipologie di richiesta."""
+
+from asyncio import to_thread
+from typing import Annotated, Any
+
+import httpx
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import tool
+from langgraph.prebuilt import ToolRuntime
+from langgraph.types import Command
+from pydantic import Field
+
+from ..client.context import ConversationContext
+from ..conversation import questions_asked
+from ..decision import decide_with, stop_asking
+from ..decision.jev import jev
+from ..guardrail.node import visible
+from .shared import SHARED_TOOLS
+
+
+decision_model = jev
+# Quello che l'assistente legge di una categoria decisa: URL e visibilità restano nel catalogo.
+CANDIDATE_FIELDS = {"id", "name", "description", "structure_id", "structure_name"}
+
+
+# Recupera il modulo della categoria scelta e restituisce i dati che l'agente può leggere.
+@tool(parse_docstring=True)
+async def get_form_schema(
+    ticket_id: Annotated[int, Field(gt=0, strict=True)],
+    runtime: ToolRuntime[ConversationContext],
+) -> dict:
+    """Legge campi, obbligatorietà e regole del modulo senza compilare o creare richieste.
+
+    Usare questo tool quando servono i campi di una categoria individuata dalla ricerca.
+    I permessi sono verificati dall'API.
+
+    Args:
+        ticket_id: ID della TicketCategory scelta, non di una richiesta compilata.
+    """
+    try:
+        schema = await runtime.context.uniticket.get_form_schema(ticket_id)
+        # Conserva anche vincoli e colonne delle tabelle, senza aggiungere valori assenti.
+        return schema.model_dump(exclude_unset=True)
+    except httpx.HTTPStatusError as error:
+        return {"error": "Schema non disponibile per questa categoria o sessione.",
+                "status": error.response.status_code}
+    except httpx.RequestError:
+        return {"error": "Servizio UniTicket non raggiungibile.", "status": 503}
+    except ValueError:
+        return {"error": "La risposta dello schema non è valida.", "status": 502}
+
+
+@tool(parse_docstring=True)
+async def find_ticket_categories(
+    query: str,
+    runtime: ToolRuntime[ConversationContext],
+    excluded_category_ids: list[int] | None = None,
+) -> dict:
+    """Cerca nel catalogo le categorie adatte alla richiesta e decide cosa farne: proporle, chiedere un chiarimento o dire che nessuna va bene.
+
+    Args:
+        query: La richiesta dell'utente con le sue parole, completa di quello che ha detto nei messaggi precedenti.
+        excluded_category_ids: ID delle categorie da non considerare, per esempio quelle che l'utente ha già scartato.
+    """
+    # I candidati vanno a Jev nell'ordine della ricerca, senza passare dall'LLM.
+    # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
+    messages = visible((runtime.state or {}).get("messages", []))
+    candidates = await runtime.context.uniticket.search_ticket_categories(
+        query, excluded_category_ids=excluded_category_ids or None)
+    decision = await to_thread(decide_with, decision_model, query, candidates)
+    # Dopo una domanda non se ne fa un'altra se resta più probabile che non ci sia nulla.
+    decision = stop_asking(decision, questions_asked(messages))
+    return {
+        "action": decision.action,
+        "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],
+    }
+
+
+@tool
+async def suggest_tickets(
+    ticket_ids: list[int],
+    runtime: ToolRuntime[ConversationContext],
+) -> dict:
+    """Display selected ticket categories as clickable cards.
+
+    The graph calls it with the categories decided by find_ticket_categories:
+    the assistant never calls it. Ticket titles, structures, and URLs are loaded
+    from the authorized catalog.
+    """
+    categories = {category.id: category for category in await runtime.context.uniticket.get_ticket_categories()}
+    return {"tickets": [
+        {
+            "category_id": categories[ticket_id].id,
+            "title": categories[ticket_id].name,
+            "structure_name": categories[ticket_id].structure_name,
+            "url": categories[ticket_id].url,
+        }
+        for ticket_id in ticket_ids if ticket_id in categories
+    ]}
+
+
+@tool(parse_docstring=True)
+async def form_filling_handoff(runtime: ToolRuntime[ConversationContext]):
+    """
+    Passa all'agente di form filling per fillare il form.
+    """
+    if runtime.context.category_id is None:
+        return "Handoff failed: no form has been selected."
+
+    last_ai_message = runtime.state["messages"][-1]
+
+    transfer_message = ToolMessage(
+        content="Transferred to form filling agent",
+        tool_call_id=runtime.tool_call_id,
+    )
+
+    return Command(
+        goto="state_sync",
+        update={
+            "current_agent" : "form_filler_agent",
+            "messages": [last_ai_message, transfer_message],
+        },
+        graph=Command.PARENT,
+    )
+
+
+# Il grafo chiama suggest_tickets per mostrare le schede.
+triage_tools = [find_ticket_categories, get_form_schema, *SHARED_TOOLS, form_filling_handoff]

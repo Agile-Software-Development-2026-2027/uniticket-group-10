@@ -11,7 +11,8 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
-from app import conversation, tools
+from app import conversation
+from app.tools import form_filler, shared, triage as tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
 from app.client.context import ConversationContext, UserContext
 from app.decision import Estimate
@@ -38,7 +39,7 @@ def find_graph():
 @pytest.fixture
 def set_field_graph():
     workflow = StateGraph(MessagesState, context_schema=ConversationContext)
-    workflow.add_node("tools", ToolNode([tools.set_field]))
+    workflow.add_node("tools", ToolNode([form_filler.set_field]))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
     return workflow.compile()
@@ -89,7 +90,7 @@ def run_set_field(client, field_id, value, category_id=10,
     )
 
     result = asyncio.run(
-        tools.set_field.coroutine(field_id, value, runtime, overwrite=overwrite)
+        form_filler.set_field.coroutine(field_id, value, runtime, overwrite=overwrite)
     )
 
     return result, context
@@ -128,12 +129,11 @@ def make_field(
     )
 
 
-def test_the_triage_gets_the_tool_that_searches_and_decides_the_form_schema_and_the_validation():
+def test_triage_has_search_schema_and_shared_tools():
     tool_names = {tool.name for tool in tools.triage_tools}
     assert {
         "find_ticket_categories",
         "get_form_schema",
-        "validate_form",
         "suggest_follow_up_suggestions",
         "search_unical_web",
         "form_filling_handoff",
@@ -141,8 +141,8 @@ def test_the_triage_gets_the_tool_that_searches_and_decides_the_form_schema_and_
 
 
 def test_both_agents_get_the_official_unical_web_search_tool():
-    assert tools.search_unical_web in tools.triage_tools
-    assert tools.search_unical_web in tools.form_filler_tools
+    assert shared.search_unical_web in tools.triage_tools
+    assert shared.search_unical_web in form_filler.form_filler_tools
 
 
 def test_unical_web_search_restricts_domains_in_tavily(monkeypatch):
@@ -157,10 +157,10 @@ def test_unical_web_search_restricts_domains_in_tavily(monkeypatch):
         ]
     }
     client.__aenter__.return_value = client
-    monkeypatch.setattr(tools, "AsyncTavilyClient", lambda **kwargs: client)
+    monkeypatch.setattr(shared, "AsyncTavilyClient", lambda **kwargs: client)
     monkeypatch.setenv("TAVILY_API_KEY", "test-key")
 
-    results = asyncio.run(tools.search_unical_web.coroutine("DeMaCS"))
+    results = asyncio.run(shared.search_unical_web.coroutine("DeMaCS"))
 
     assert results == [
         {"title": "Official", "url": "https://demacs.unical.it/about", "content": "UniCal"},
@@ -422,7 +422,7 @@ def test_set_field_compares_choices_as_the_browser_sends_them():
 
 
 def test_the_form_filler_may_ask_to_overwrite_a_field():
-    parameters = convert_to_openai_tool(tools.set_field)["function"]["parameters"]
+    parameters = convert_to_openai_tool(form_filler.set_field)["function"]["parameters"]
 
     assert set(parameters["properties"]) == {"field_id", "value", "overwrite"}
     assert parameters["required"] == ["field_id", "value"]
@@ -542,14 +542,14 @@ def test_form_filling_handoff_does_not_update_agent_without_category():
 
 
 def test_triage_handoff_updates_current_agent():
-    result = run_handoff(tools.triage_handoff)
+    result = run_handoff(form_filler.triage_handoff)
 
     assert isinstance(result, Command)
     assert result.update["current_agent"] == "triage_agent"
 
 
 def test_triage_handoff_updates_current_agent_without_category():
-    result = run_handoff(tools.triage_handoff, category_id=None)
+    result = run_handoff(form_filler.triage_handoff, category_id=None)
 
     assert isinstance(result, Command)
     assert result.update["current_agent"] == "triage_agent"

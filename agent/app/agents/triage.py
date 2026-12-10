@@ -12,7 +12,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from ..decision.departments import department_list
 from ..guardrail.node import visible
-from ..tools import find_ticket_categories, suggest_tickets, triage_tools
+from ..tools.triage import find_ticket_categories, suggest_tickets, triage_tools
 
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio

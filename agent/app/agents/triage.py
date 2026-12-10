@@ -10,9 +10,9 @@ from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from ..conversation import find_result
-from ..decision.departments import department_list
 from ..guardrail.node import visible
 from ..tools import suggest_tickets, triage_tools
+from .departments import department_list
 
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio

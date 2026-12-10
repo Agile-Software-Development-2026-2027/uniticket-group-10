@@ -1,6 +1,6 @@
 """I dipartimenti nel prompt del triage: l'assistente chiede quale serve, il codice non decide nulla."""
 
-from app.decision.departments import department_list
+from app.agents.departments import department_list
 from app.agents.triage import TRIAGE_SYSTEM_PROMPT
 
 

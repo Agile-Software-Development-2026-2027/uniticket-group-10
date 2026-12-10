@@ -92,7 +92,7 @@ docker compose run --build --rm -T --no-deps uniticket python manage.py test cha
 
 ```text
 L'agente ha bisogno dei campi di una categoria individuata
-→ get_form_schema(ticket_id), registrato in agent/app/tools.py
+→ get_form_schema(ticket_id), registrato in agent/app/tools/triage.py
 → UniTicketClient.get_form_schema(ticket_id)
 → GET /api/assistant/categories/{ticket_id}/form-schema/ con la sessione dell'utente
 → endpoint esistente: permessi e costruzione dello schema

@@ -11,7 +11,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from ..conversation import find_result
 from ..guardrail.node import visible
-from ..tools import suggest_tickets, triage_tools
+from ..tools.triage import suggest_tickets, triage_tools
 from .departments import department_list
 
 

@@ -1,4 +1,7 @@
-"""Grafo principale: controlla il turno, sincronizza lo stato e avvia l'agente attivo."""
+"""Grafo principale: controlla il turno, sincronizza lo stato e avvia l'agente attivo.
+
+Diagramma del flusso: agent/docs/GRAPH_FLOW.md.
+"""
 
 import json
 from typing import Any, Literal
@@ -16,7 +19,7 @@ from .client.context import ConversationContext
 from .guardrail.jev import jev_guard
 from .guardrail.node import after_guardrail, make_guardrail_node
 from .llm import llm
-from .tools import get_form_schema
+from .tools.triage import get_form_schema
 
 
 class UniTicketState(TypedDict, total=False):

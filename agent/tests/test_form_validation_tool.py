@@ -10,14 +10,14 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from app import tools
+from app.tools import form_filler as tools, triage
 from app.client.api import FieldValidationError, FormValidationResult, UniTicketAPI
 from app.client.context import ConversationContext, UserContext
 
 
 def run_tool(client, ticket_id=42, data=None):
     workflow = StateGraph(MessagesState, context_schema=ConversationContext)
-    workflow.add_node("tools", ToolNode([tools.validate_form]))
+    workflow.add_node("tools", ToolNode(tools.form_filler_tools))
     workflow.add_edge(START, "tools")
     workflow.add_edge("tools", END)
     call = {
@@ -44,8 +44,9 @@ def run_tool(client, ticket_id=42, data=None):
     return result["messages"][-1]
 
 
-def test_tool_is_registered_and_exposes_expected_parameters():
-    assert tools.validate_form in tools.tools
+def test_tool_is_registered_only_for_form_filler_and_exposes_expected_parameters():
+    assert tools.validate_form in tools.form_filler_tools
+    assert tools.validate_form not in triage.triage_tools
     parameters = convert_to_openai_tool(tools.validate_form)["function"]["parameters"]
     assert set(parameters["properties"]) == {"ticket_id", "data"}
     assert set(parameters["required"]) == {"ticket_id", "data"}

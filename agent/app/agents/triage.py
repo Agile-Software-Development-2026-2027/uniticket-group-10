@@ -1,6 +1,5 @@
 """Costruisce il flusso che cerca e propone le tipologie di richiesta."""
 
-import json
 from typing import Literal
 from uuid import uuid4
 
@@ -10,9 +9,10 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
+from ..conversation import find_result
 from ..decision.departments import department_list
 from ..guardrail.node import visible
-from ..tools import find_ticket_categories, suggest_tickets, triage_tools
+from ..tools import suggest_tickets, triage_tools
 
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio
@@ -67,8 +67,8 @@ def decided_categories(messages: list[AnyMessage]) -> list[dict]:
     for message in reversed(messages):
         if not isinstance(message, ToolMessage):
             break
-        if message.name == find_ticket_categories.name and message.status == "success":
-            return json.loads(message.content)["categories"]
+        if (result := find_result(message)) is not None:
+            return result["categories"]
     return []
 
 

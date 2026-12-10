@@ -102,10 +102,10 @@ def decide_with(model: DecisionModel, query: str, candidates: list[Catalog]) -> 
     Se il modello non dà una stima (non risponde, o risponde male) non si può né proporre né escludere:
     si chiede all'utente, con i primi candidati della ricerca.
     """
-    asked = candidates[:model.max_candidates]
+    sent = candidates[:model.max_candidates]
     try:
-        estimate = model.estimate(query, asked)
+        estimate = model.estimate(query, sent)
     except Exception:  # qualunque modello e qualunque guasto: la conversazione non deve cadere
         logger.exception("Il modello di decisione non ha dato una stima: si chiede all'utente")
-        return Decision("ASK", asked[:MAX_OPTIONS])
+        return Decision("ASK", sent[:MAX_OPTIONS])
     return decide(estimate)

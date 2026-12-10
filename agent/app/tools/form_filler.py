@@ -206,9 +206,9 @@ async def set_field(
     if error is not None:
         return {"ok": False, "field_id": normalized_field_id, **error}
 
-    # Il widget scrive il valore nel modulo: un campo che ha già un valore, scritto dall'utente o in un turno
-    # precedente, cambia solo se l'utente lo chiede.
-    in_form = runtime.context.form_fields.get(normalized_field_id)
+    current_fields = runtime.state.get("form_fields") or {}
+    in_form = current_fields.get(normalized_field_id)
+
     if not overwrite and not _is_empty(in_form) and _as_text(in_form) != _as_text(value):
         return {
             "ok": False,
@@ -220,9 +220,8 @@ async def set_field(
             ),
         }
 
-    current_fields = runtime.state.get("form_fields") or {}
-    updated_fields = current_fields | runtime.context.form_fields | {normalized_field_id: value}
 
+    updated_fields = current_fields | {normalized_field_id: value}
     return Command(
         update={
             "form_fields": updated_fields,

@@ -1,12 +1,8 @@
 import json
-from collections.abc import Mapping
-from types import MappingProxyType
-from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
-
 from .api import UniTicketAPI
-
 
 class TaxpayerData(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -43,15 +39,4 @@ class ConversationContext(BaseModel):
 
     uniticket: SkipJsonSchema[UniTicketAPI] # Il client serve a runtime, ma non è rappresentabile nello schema JSON per LangGraph.
     user: UserContext
-    category_id: int | None = None                                                          #
-    form_fields: Mapping[str, Any] = Field(default_factory=dict, validate_default=True)     #
-                                                                                            #
-    @field_validator("form_fields")                                                         #
-    @classmethod                                                                            #
-    def freeze_fields(cls, fields: Mapping[str, Any]) -> Mapping[str, Any]:                 #   These fields and methods should belong in a dedicated FormContext.
-        """Protect the outer mapping; nested values remain mutable."""                      #   This is beyond my scope for this boy-scout cleaning.
-        return MappingProxyType(dict(fields))                                               #
-                                                                                            #
-    @field_serializer("form_fields")                                                        #
-    def serialize_fields(self, fields: Mapping[str, Any]) -> dict[str, Any]:                #
-        return dict(fields)                                                                 #
+    category_id: int | None = None

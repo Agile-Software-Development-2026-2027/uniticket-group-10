@@ -47,8 +47,16 @@ async def run_agent(input_data: RunAgentInput, request: Request, session_cookie:
     encoder = EventEncoder(accept=accept_header)
 
     request_data = await request.json()
+
+    client_state = input_data.state if isinstance(input_data.state, dict) else {}
+
+    context_data = {
+        **request_data,
+        "category_id": client_state.get("category_id"),
+    }
+
     try:
-        context = map_conversation_context(request_data)
+        context = map_conversation_context(context_data)
     except Exception as error:
         logger.exception("Failed to map conversation context")
         raise HTTPException(status_code=422, detail="Invalid conversation context") from error

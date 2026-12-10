@@ -148,10 +148,10 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         context = make_conversation_context(uniticket)
-        context = ConversationContext(**{**vars(context), "category_id": 12, "form_fields": {"subject": "Test"}})
+        context = ConversationContext(**{**vars(context), "category_id": 12})
 
         initial = await synchronization_node(
-            state={"category_id": None, "form_fields": {}},
+            state={"category_id": 12, "form_fields": {"subject": "Test"}},
             runtime=Runtime(context=context),
         )
         self.assertEqual(
@@ -163,31 +163,37 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-        context = ConversationContext(**{**vars(context), "form_fields": {"subject": ""}})
         cleared = await synchronization_node(
-            state={"category_id": 12, "form_fields": {"subject": "Test"}},
-            runtime=Runtime(context=context),
-        )
-        self.assertEqual(cleared, {
-            "current_agent" : "form_filler_agent",
-            "category_id" : 12,
-            "form_schema": {"fields": []}, "form_fields": {"subject": ""}
-            },
-        )
-
-        context = ConversationContext(**{**vars(context), "category_id": 99, "form_fields": {}})
-        switched = await synchronization_node(
-            state={"category_id": 12, "form_fields": {"subject": "Test"}},
+            state={"category_id": 12, "form_fields": {"subject": ""}},
             runtime=Runtime(context=context),
         )
         self.assertEqual(
-            switched,
+            cleared,
             {
-                "current_agent" : "form_filler_agent",
-                "category_id": 99,
-                "form_schema": {"fields": []}, "form_fields": {}
+                "current_agent": "form_filler_agent",
+                "category_id": 12,
+                "form_schema": {"fields": []},
+                "form_fields": {"subject": ""},
             },
         )
+
+        context = ConversationContext(**{**vars(context), "category_id": 99})
+        switched = await synchronization_node(
+            state={
+                "category_id": 12,
+                "form_fields": {"new_subject": "Valore nuovo"},
+            },
+        runtime=Runtime(context=context),
+        )
+        self.assertEqual(
+            switched,
+        {
+            "current_agent": "form_filler_agent",
+            "category_id": 99,
+            "form_schema": {"fields": []},
+            "form_fields": {},
+        },
+    )
 
     async def test_synchronization_node_syncs_current_agent(self):
         uniticket = AsyncMock(spec=UniTicketAPI)
@@ -198,7 +204,6 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         # Default without category id: triage agent
         context = make_conversation_context(uniticket)
         context = ConversationContext(**{**vars(context), "category_id": None})
-        
         default_without_category_id = await synchronization_node(
             state={"category_id": None},
             runtime=Runtime(context=context),
@@ -217,7 +222,6 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         # Default with category id: form filler agent
         context = make_conversation_context(uniticket)
         context = ConversationContext(**{**vars(context), "category_id": 67})
-        
         default_with_category_id = await synchronization_node(
             state={"category_id": None},
             runtime=Runtime(context=context),
@@ -232,6 +236,35 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
                 "form_fields": {}
             },
         )
+
+        # A form opened from triage must activate the form filler.
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
+        form_opened_from_triage = await synchronization_node(
+        state={
+            "current_agent": "triage_agent",
+            "category_id": None,
+        },
+        runtime=Runtime(context=context),
+        )
+
+        self.assertEqual(
+        form_opened_from_triage["current_agent"],
+        "form_filler_agent",
+        )
+
+        # An intentional triage handoff must be preserved while the category stays open.
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
+        triage_handoff = await synchronization_node(
+        state={
+            "current_agent": "triage_agent",
+            "category_id": 67,
+        },
+        runtime=Runtime(context=context),
+    )
+
+        self.assertEqual(triage_handoff["current_agent"], "triage_agent")
 
         # Form selected: form filler agent
         context = make_conversation_context(uniticket)
@@ -325,13 +358,15 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         ctx = make_conversation_context(uniticket=uniticket)
-        ctx = ConversationContext(**{**vars(ctx), "category_id": 12, "form_fields": {"notes": "Nota utente"}})
+        ctx = ConversationContext(**{**vars(ctx), "category_id": 12})
 
         with patch.object(graph_module, "llm", FakeFormFillerModel()):
             compiled = graph_module.create_graph()
 
         result = await compiled.ainvoke(
             {
+                "category_id": 12,
+                "form_fields": {"notes": "Nota utente"},
                 "messages": [
                     HumanMessage(content="Imposta oggetto Acquisto cavi HDMI")
                 ],
@@ -345,7 +380,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         ])
 
         self.assertEqual(result["category_id"], 12)
-        self.assertEqual(result["form_fields"], {"notes": "Nota utente"})
+        self.assertEqual(result["form_fields"], {"notes": "Nota utente", "subject": "Acquisto cavi HDMI"})
 
         self.assertTrue(
             any(
@@ -357,15 +392,57 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["messages"][-1].content, "Campo compilato.")
 
+    async def test_create_graph_preserves_already_filled_field_without_overwrite(self):
+        uniticket = AsyncMock(spec=UniTicketAPI)
+        fields = [
+            SimpleNamespace(
+                id="subject",
+                disabled=False,
+                label="Oggetto",
+                type="text",
+                required=True,
+            ),
+        ]
+        uniticket.get_form_schema.return_value = SimpleNamespace(
+            fields=fields,
+            model_dump=lambda **kwargs: {"fields": [vars(field) for field in fields]},
+        )
+
+        ctx = make_conversation_context(uniticket=uniticket)
+        ctx = ConversationContext(**{**vars(ctx), "category_id": 12})
+
+        with patch.object(graph_module, "llm", FakeFormFillerModel()):
+            compiled = graph_module.create_graph()
+
+        result = await compiled.ainvoke(
+            {
+                "category_id": 12,
+                "form_fields": {"subject": "Valore utente"},
+                "messages": [HumanMessage(content="Compila il modulo")],
+            },
+            context=ctx,
+        )
+
+        self.assertEqual(result["form_fields"], {"subject": "Valore utente"})
+        self.assertTrue(
+            any(
+                isinstance(msg, ToolMessage)
+                and "ha già un valore nel modulo" in msg.content
+                for msg in result["messages"]
+            )
+        )
+
     def test_conversation_injects_form_fields_updates_clears_and_resets_into_context(self):
         thread_id = str(uuid4())
         captured = []
+        captured_states = []
 
         def fake_for_request(ctx):
             captured.append(ctx)
             fake = MagicMock()
 
             async def fake_run(input_data):
+                captured_states.append(input_data.state)
                 yield RunFinishedEvent(
                     type=EventType.RUN_FINISHED,
                     thread_id=input_data.thread_id,
@@ -408,28 +485,48 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             headers = {"Cookie": "sessionid=test"}
 
             res1 = client.post(
-                "/conversation",
-                json={**base_payload, "category_id": 12, "form_fields": {"subject": "Ciao"}},
-                headers=headers,
+            "/conversation",
+            json={
+                **base_payload,
+                "category_id": 999,
+                "form_fields": {"subject": "VALORE_LEGACY"},
+                "state": {
+                    "category_id": 12,
+                    "form_fields": {"subject": "Ciao"},
+                },
+            },
+            headers=headers,
             )
             self.assertEqual(res1.status_code, 200)
             self.assertEqual(captured[0].user.taxpayer_data.model_dump(), base_payload["user"]["taxpayer_data"])
             self.assertEqual(captured[0].category_id, 12)
-            self.assertEqual(captured[0].form_fields, {"subject": "Ciao"})
+            self.assertEqual(captured_states[0]["form_fields"], {"subject": "Ciao"})
 
             res2 = client.post(
                 "/conversation",
-                json={**base_payload, "category_id": 12, "form_fields": {"subject": ""}},
+                json={
+                    **base_payload,
+                    "state": {
+                        "category_id": 12,
+                        "form_fields": {"subject": ""},
+                    },
+                },
                 headers=headers,
             )
             self.assertEqual(res2.status_code, 200)
-            self.assertEqual(captured[1].form_fields, {"subject": ""})
+            self.assertEqual(captured_states[1]["form_fields"], {"subject": ""})
 
             res3 = client.post(
-                "/conversation",
-                json={**base_payload, "category_id": 99, "form_fields": {}},
-                headers=headers,
+            "/conversation",
+            json={
+                **base_payload,
+                "state": {
+                    "category_id": 99,
+                    "form_fields": {},
+                },
+            },
+            headers=headers,
             )
             self.assertEqual(res3.status_code, 200)
             self.assertEqual(captured[2].category_id, 99)
-            self.assertEqual(captured[2].form_fields, {})
+            self.assertEqual(captured_states[2]["form_fields"], {})

@@ -81,9 +81,9 @@ class HideStopped(AgentMiddleware):
         return await handler(request.override(messages=visible(request.messages)))
 
 
-def form_text(context) -> str:
+def form_text(state) -> str:
     """I valori che l'utente ha scritto nel modulo, così come li leggerà il modello."""
-    fields = getattr(context, "form_fields", None)
+    fields = state.get("form_fields")
     return str(dict(fields)) if fields else ""
 
 
@@ -104,7 +104,7 @@ def make_guardrail_node(model: GuardModel):
         reply = await reply_for(model, new_user_text(state["messages"]), MAX_CHARS, TOO_LONG, REFUSAL)
         if reply is None:
             # il messaggio va bene, ma controlliamo anche il modulo: Jev lo chiamiamo una seconda volta
-            reply = await reply_for(model, form_text(runtime.context), FORM_MAX_CHARS, FORM_TOO_LONG, FORM_REFUSAL)
+            reply = await reply_for(model, form_text(state), FORM_MAX_CHARS, FORM_TOO_LONG, FORM_REFUSAL)
         if reply is None:
             return {}
         message = AIMessage(content=reply, id=str(uuid4()), additional_kwargs={MARK: True})

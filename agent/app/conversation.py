@@ -1,4 +1,4 @@
-"""Cosa dice la conversazione delle ricerche già fatte: le decisioni prese e le domande fatte.
+"""Cosa dice la conversazione delle ricerche già fatte: le categorie decise e le domande fatte.
 
 Ogni risultato di find_ticket_categories resta nella conversazione come messaggio del tool, con l'azione
 decisa e le categorie: da quei messaggi si ricava tutto il resto.
@@ -12,18 +12,22 @@ from langchain_core.messages import AnyMessage, ToolMessage
 FIND_TOOL = "find_ticket_categories"
 
 
-def past_decisions(messages: list[AnyMessage]) -> list[tuple[int, dict]]:
-    """Le decisioni già prese da find_ticket_categories, ognuna con la posizione del suo messaggio."""
-    return [(index, json.loads(message.content)) for index, message in enumerate(messages)
-            if isinstance(message, ToolMessage) and message.name == FIND_TOOL and message.status == "success"]
+def find_result(message: AnyMessage) -> dict | None:
+    """Il risultato di find_ticket_categories, se il messaggio lo è e la ricerca è riuscita."""
+    if isinstance(message, ToolMessage) and message.name == FIND_TOOL and message.status == "success":
+        return json.loads(message.content)
+    return None
 
 
 def questions_asked(messages: list[AnyMessage]) -> int:
     """Quante domande (ASK) sono state fatte per la richiesta in corso: una proposta o un "non c'è" la chiudono."""
+    # shortcut: conta dall'ultima proposta, non per argomento: chi cambia richiesta dopo una domanda riparte
+    # con una domanda già contata. Da rivedere se capita spesso.
     asked = 0
-    for _, decision in past_decisions(messages):
-        if decision["action"] == "ASK":
+    for message in messages:
+        action = (find_result(message) or {}).get("action")
+        if action == "ASK":
             asked += 1
-        elif decision["action"] in ("PROPOSE", "NO_MATCH"):
+        elif action in ("PROPOSE", "NO_MATCH"):
             asked = 0
     return asked

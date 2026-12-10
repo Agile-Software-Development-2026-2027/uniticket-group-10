@@ -12,8 +12,8 @@ from pathlib import Path
 DATA_FILE = Path(__file__).with_name("departments.json")
 
 
-def department_list(file: Path = DATA_FILE) -> str:
+def department_list() -> str:
     """Un dipartimento per riga: "- DiBEST: Dipartimento di Biologia, Ecologia e Scienze della Terra. Corsi: ..."."""
-    entries = json.loads(file.read_text(encoding="utf-8"))
+    entries = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     return "\n".join(f"- {name}: {entry['full_name']}. Corsi: {', '.join(entry['courses'])}."
                      for name, entry in entries.items())

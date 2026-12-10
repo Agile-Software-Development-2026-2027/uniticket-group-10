@@ -1,0 +1,98 @@
+"""Tool disponibili a entrambi gli agenti."""
+
+import os
+from typing import Any
+from urllib.parse import urlsplit
+
+from langchain_core.callbacks import adispatch_custom_event
+from langchain_core.tools import ToolException, tool
+from pydantic import BaseModel, ConfigDict, Field
+from tavily import AsyncTavilyClient
+
+
+def _is_unical_url(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    host = parsed.hostname
+    if parsed.scheme != "https" or host is None:
+        return False
+    host = host.rstrip(".")
+    return host == "unical.it" or host.endswith(".unical.it")
+
+
+@tool(parse_docstring=True)
+async def search_unical_web(query: str) -> list[dict[str, str]]:
+    """Search official UniCal websites for university procedures, services, and acronyms.
+
+    Args:
+        query: The information to find on official UniCal websites.
+    """
+    api_key = os.getenv("TAVILY_API_KEY")
+    if not api_key:
+        raise RuntimeError("TAVILY_API_KEY is required to search UniCal websites.")
+
+    async with AsyncTavilyClient(api_key=api_key) as client:
+        payload = await client.search(
+            query=query,
+            include_domains=["unical.it"],
+            include_domains_mode="restrict",
+            max_results=5,
+            search_depth="basic",
+        )
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Tavily returned an invalid search response.")
+    return [
+        {"title": result.get("title", ""), "url": result["url"], "content": result.get("content", "")}
+        for result in payload["results"]
+        if isinstance(result, dict) and _is_unical_url(result.get("url"))
+    ]
+
+
+class FollowUpSuggestion(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    title: str = Field(min_length=1, max_length=32)
+    prompt: str = Field(min_length=1, max_length=300)
+
+
+class FollowUpSuggestions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    suggestions: list[FollowUpSuggestion] = Field(max_length=5)
+
+
+@tool(args_schema=FollowUpSuggestions, return_direct=True)
+async def suggest_follow_up_suggestions(suggestions: list[FollowUpSuggestion]):
+    """Show follow-up suggestions to the user as optional reply buttons.
+
+    Use this tool when you want to offer possible answers to a question you are about to ask
+    the user.
+
+    Replies must be in the user's language. Keep them distinct, concise, and relevant to the
+    question and conversation context. Do not invent information or assume facts about the user.
+    Never offer invented examples or placeholders for personal data as reply buttons.
+    When asking for street addresses, house numbers, postal codes, names, phone numbers,
+    emails, dates of birth, or identifiers, request free text instead. Only offer such
+    values as choices if the user has already supplied those exact alternatives.
+    Each suggestion contains a title shown on the button anda prompt sent as the user's message when clicked.
+
+    Do not call this tool when there are no meaningful options or the user must supply free text.
+    This only displays optional reply buttons; it does not answer the user or submit a ticket.
+    """
+    try:
+        await adispatch_custom_event("follow_up_suggestions", {
+            "suggestions": [suggestion.model_dump() for suggestion in suggestions],
+        })
+    except Exception as exc:
+        raise ToolException(
+            "Unable to emit follow-up suggestions. "
+            "Continue without reply buttons.") from exc
+
+    return True
+
+
+SHARED_TOOLS = (suggest_follow_up_suggestions, search_unical_web)

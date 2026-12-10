@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from app import tools
+from app.tools import shared as tools
 
 REPLIES = [{"title": "Studente", "prompt": "Sono uno studente."}]
 SUGGESTION_FIELDS = tools.FollowUpSuggestion.model_json_schema()["properties"]

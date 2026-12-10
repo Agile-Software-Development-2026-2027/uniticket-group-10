@@ -19,7 +19,7 @@ from .client.context import ConversationContext
 from .guardrail.jev import jev_guard
 from .guardrail.node import after_guardrail, make_guardrail_node
 from .llm import llm
-from .tools import get_form_schema
+from .tools.triage import get_form_schema
 
 
 class UniTicketState(TypedDict, total=False):

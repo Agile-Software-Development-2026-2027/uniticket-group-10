@@ -1,150 +1,19 @@
-"""Strumenti che l'agente può chiamare durante la conversazione."""
+"""Tool per compilare e validare il modulo aperto."""
 
-from asyncio import to_thread
-from datetime import datetime
 import json
-import os
+from datetime import datetime
 from typing import Annotated, Any
-from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
-from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import tool, ToolException
+from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
-from tavily import AsyncTavilyClient
+from pydantic import Field
 
-from .client.api import FormField
-from .client.context import ConversationContext
-from .conversation import questions_asked
-from .decision import decide_with, stop_asking
-from .decision.jev import jev
-from .guardrail.node import visible
-
-decision_model = jev
-# Quello che l'assistente legge di una categoria decisa: URL e visibilità restano nel catalogo.
-CANDIDATE_FIELDS = {"id", "name", "description", "structure_id", "structure_name"}
-
-
-def _is_unical_url(url: Any) -> bool:
-    if not isinstance(url, str):
-        return False
-    try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return False
-    host = parsed.hostname
-    if parsed.scheme != "https" or host is None:
-        return False
-    host = host.rstrip(".")
-    return host == "unical.it" or host.endswith(".unical.it")
-
-
-@tool(parse_docstring=True)
-async def search_unical_web(query: str) -> list[dict[str, str]]:
-    """Search official UniCal websites for university procedures, services, and acronyms.
-
-    Args:
-        query: The information to find on official UniCal websites.
-    """
-    api_key = os.getenv("TAVILY_API_KEY")
-    if not api_key:
-        raise RuntimeError("TAVILY_API_KEY is required to search UniCal websites.")
-
-    async with AsyncTavilyClient(api_key=api_key) as client:
-        payload = await client.search(
-            query=query,
-            include_domains=["unical.it"],
-            include_domains_mode="restrict",
-            max_results=5,
-            search_depth="basic",
-        )
-    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-        raise ValueError("Tavily returned an invalid search response.")
-    return [
-        {"title": result.get("title", ""), "url": result["url"], "content": result.get("content", "")}
-        for result in payload["results"]
-        if isinstance(result, dict) and _is_unical_url(result.get("url"))
-    ]
-
-
-
-# Recupera il modulo della categoria scelta e restituisce i dati che l'agente può leggere.
-@tool(parse_docstring=True)
-async def get_form_schema(
-    ticket_id: Annotated[int, Field(gt=0, strict=True)],
-    runtime: ToolRuntime[ConversationContext],
-) -> dict:
-    """Legge campi, obbligatorietà e regole del modulo senza compilare o creare richieste.
-
-    Usare questo tool quando servono i campi di una categoria individuata dalla ricerca.
-    I permessi sono verificati dall'API.
-
-    Args:
-        ticket_id: ID della TicketCategory scelta, non di una richiesta compilata.
-    """
-    try:
-        schema = await runtime.context.uniticket.get_form_schema(ticket_id)
-        # Conserva anche vincoli e colonne delle tabelle, senza aggiungere valori assenti.
-        return schema.model_dump(exclude_unset=True)
-    except httpx.HTTPStatusError as error:
-        return {"error": "Schema non disponibile per questa categoria o sessione.",
-                "status": error.response.status_code}
-    except httpx.RequestError:
-        return {"error": "Servizio UniTicket non raggiungibile.", "status": 503}
-    except ValueError:
-        return {"error": "La risposta dello schema non è valida.", "status": 502}
-
-
-@tool(parse_docstring=True)
-async def find_ticket_categories(
-    query: str,
-    runtime: ToolRuntime[ConversationContext],
-    excluded_category_ids: list[int] | None = None,
-) -> dict:
-    """Cerca nel catalogo le categorie adatte alla richiesta e decide cosa farne: proporle, chiedere un chiarimento o dire che nessuna va bene.
-
-    Args:
-        query: La richiesta dell'utente con le sue parole, completa di quello che ha detto nei messaggi precedenti.
-        excluded_category_ids: ID delle categorie da non considerare, per esempio quelle che l'utente ha già scartato.
-    """
-    # I candidati vanno a Jev nell'ordine della ricerca, senza passare dall'LLM.
-    # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
-    messages = visible((runtime.state or {}).get("messages", []))
-    candidates = await runtime.context.uniticket.search_ticket_categories(
-        query, excluded_category_ids=excluded_category_ids or None)
-    decision = await to_thread(decide_with, decision_model, query, candidates)
-    # Dopo una domanda non se ne fa un'altra se resta più probabile che non ci sia nulla.
-    decision = stop_asking(decision, questions_asked(messages))
-    return {
-        "action": decision.action,
-        "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],
-    }
-
-
-@tool
-async def suggest_tickets(
-    ticket_ids: list[int],
-    runtime: ToolRuntime[ConversationContext],
-) -> dict:
-    """Display selected ticket categories as clickable cards.
-
-    The graph calls it with the categories decided by find_ticket_categories:
-    the assistant never calls it. Ticket titles, structures, and URLs are loaded
-    from the authorized catalog.
-    """
-    categories = {category.id: category for category in await runtime.context.uniticket.get_ticket_categories()}
-    return {"tickets": [
-        {
-            "category_id": categories[ticket_id].id,
-            "title": categories[ticket_id].name,
-            "structure_name": categories[ticket_id].structure_name,
-            "url": categories[ticket_id].url,
-        }
-        for ticket_id in ticket_ids if ticket_id in categories
-    ]}
+from ..client.api import FormField
+from ..client.context import ConversationContext
+from .shared import SHARED_TOOLS
 
 
 # Controlla i dati raccolti con le regole di validazione di UniTicket, senza creare richieste.
@@ -373,29 +242,6 @@ async def set_field(
         }
     )
 
-@tool(parse_docstring=True)
-async def form_filling_handoff(runtime: ToolRuntime[ConversationContext]):
-    """
-    Passa all'agente di form filling per fillare il form.
-    """
-    if runtime.context.category_id is None:
-        return "Handoff failed: no form has been selected."
-
-    last_ai_message = runtime.state["messages"][-1]
-
-    transfer_message = ToolMessage(
-        content="Transferred to form filling agent",
-        tool_call_id=runtime.tool_call_id,
-    )
-
-    return Command(
-        goto="state_sync",
-        update={
-            "current_agent" : "form_filler_agent",
-            "messages": [last_ai_message, transfer_message],
-        },
-        graph=Command.PARENT,
-    )
 
 @tool(parse_docstring=True)
 async def triage_handoff(runtime: ToolRuntime[ConversationContext]):
@@ -418,49 +264,5 @@ async def triage_handoff(runtime: ToolRuntime[ConversationContext]):
         graph=Command.PARENT,
     )
 
-class FollowUpSuggestion(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    title: str = Field(min_length=1, max_length=32)
-    prompt: str = Field(min_length=1, max_length=300)
-
-
-class FollowUpSuggestions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    suggestions: list[FollowUpSuggestion] = Field(max_length=5)
-
-
-@tool(args_schema=FollowUpSuggestions, return_direct=True)
-async def suggest_follow_up_suggestions(suggestions: list[FollowUpSuggestion]):
-    """Show follow-up suggestions to the user as optional reply buttons.
-
-    Use this tool when you want to offer possible answers to a question you are about to ask
-    the user.
-
-    Replies must be in the user's language. Keep them distinct, concise, and relevant to the
-    question and conversation context. Do not invent information or assume facts about the user.
-    Never offer invented examples or placeholders for personal data as reply buttons.
-    When asking for street addresses, house numbers, postal codes, names, phone numbers,
-    emails, dates of birth, or identifiers, request free text instead. Only offer such
-    values as choices if the user has already supplied those exact alternatives.
-    Each suggestion contains a title shown on the button anda prompt sent as the user's message when clicked.
-
-    Do not call this tool when there are no meaningful options or the user must supply free text.
-    This only displays optional reply buttons; it does not answer the user or submit a ticket.
-    """
-    try:
-        await adispatch_custom_event("follow_up_suggestions", {
-            "suggestions": [suggestion.model_dump() for suggestion in suggestions],
-        })
-    except Exception as exc:
-        raise ToolException(
-            "Unable to emit follow-up suggestions. "
-            "Continue without reply buttons.") from exc
-
-    return True
-
-# I tool che il triage può chiamare: suggest_tickets lo chiama il grafo quando ci sono card da mostrare.
-triage_tools = [find_ticket_categories, get_form_schema, suggest_follow_up_suggestions, search_unical_web, form_filling_handoff]
-form_filler_tools = [set_field, validate_form, suggest_follow_up_suggestions, search_unical_web, triage_handoff]
-tools = [find_ticket_categories, get_form_schema, suggest_tickets, set_field, validate_form, search_unical_web, form_filling_handoff, triage_handoff]
+form_filler_tools = [set_field, validate_form, *SHARED_TOOLS, triage_handoff]

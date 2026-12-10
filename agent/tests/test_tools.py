@@ -11,9 +11,10 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
-from app import tools
+from app import conversation, tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
 from app.client.context import ConversationContext, UserContext
+from app.decision import Estimate
 from helpers import FirstCandidateModel, make_category
 
 
@@ -43,7 +44,7 @@ def set_field_graph():
     return workflow.compile()
 
 
-def run_find(graph, found, excluded=None):
+def run_find(graph, found, excluded=None, history=()):
     client = AsyncMock(spec=UniTicketAPI)
     client.search_ticket_categories.return_value = found
     args = {"query": "certificato di laurea"}
@@ -51,7 +52,7 @@ def run_find(graph, found, excluded=None):
         args["excluded_category_ids"] = excluded
     call = {"name": "find_ticket_categories", "args": args, "id": "call-1", "type": "tool_call"}
     state = asyncio.run(graph.ainvoke(
-        {"messages": [AIMessage(content="", tool_calls=[call])]},
+        {"messages": [*history, AIMessage(content="", tool_calls=[call])]},
         context=ConversationContext(
                 uniticket=client,
                 user=UserContext(
@@ -552,3 +553,34 @@ def test_triage_handoff_updates_current_agent_without_category():
 
     assert isinstance(result, Command)
     assert result.update["current_agent"] == "triage_agent"
+
+
+def decided(action, *ids):
+    """Un risultato passato di find_ticket_categories, come resta nella conversazione."""
+    content = json.dumps({"action": action, "categories": [{"id": category_id} for category_id in ids]})
+    return ToolMessage(content=content, name="find_ticket_categories", tool_call_id=f"call-{action}")
+
+
+def test_the_conversation_recognizes_the_results_of_the_find_tool():
+    assert tools.find_ticket_categories.name == conversation.FIND_TOOL
+
+
+def test_questions_are_counted_for_the_current_request_only():
+    assert conversation.questions_asked([decided("ASK", 1), decided("ASK", 2)]) == 2
+    assert conversation.questions_asked([decided("ASK", 1), decided("PROPOSE", 2), decided("ASK", 3)]) == 1
+    assert conversation.questions_asked([decided("ASK", 1), decided("NO_MATCH")]) == 0
+
+
+def test_finding_stops_asking_when_no_match_stays_the_most_probable(find_graph, monkeypatch):
+    class Unlikely(FirstCandidateModel):
+        def estimate(self, query, candidates):
+            return Estimate(categories=[(candidates[0], 0.3)], no_match=0.7)
+
+    monkeypatch.setattr(tools, "decision_model", Unlikely())
+    found = [make_category(1, "Pagamento tasse")]
+
+    first, _ = run_find(find_graph, found)
+    second, _ = run_find(find_graph, found, history=[decided("ASK", 1)])
+
+    assert first["action"] == "ASK"
+    assert second == {"action": "NO_MATCH", "categories": []}

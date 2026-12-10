@@ -130,55 +130,35 @@ function ActiveAssistantSession({
     form_fields: formFields,
   });
 
+  // useTicketForm sends an event for every field and a reset when another form opens.
+  useEffect(() => {
+    const onFieldUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
+      if (!detail) return;
+      formStateRef.current = reduceFieldUpdate(formStateRef.current, detail);
+    };
+
+    document.addEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
+    return () => document.removeEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
+  }, []);
+
   const agent = useMemo(
     () =>
       new HttpAgent({
         url,
-        fetch: request,
+        // useAgUiRuntime sends its own state, not agent.state, and refills it from the server's
+        // STATE_SNAPSHOT: the form state is written into the request here, as it leaves.
+        fetch: (input, init) => {
+          const body = JSON.parse(String(init?.body ?? "{}"));
+          return request(input, {
+            ...init,
+            body: JSON.stringify({ ...body, state: { ...body.state, ...formStateRef.current } }),
+          });
+        },
         threadId,
       }),
     [url, request, threadId],
   );
-
-  // Keep the AG-UI agent state synchronized with the ticket form.
-  useEffect(() => {
-    agent.setState({
-      ...agent.state,
-      ...formStateRef.current,
-    });
-
-    const onFieldUpdate = (event: Event) => {
-      const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
-      if (!detail) return;
-
-      formStateRef.current = reduceFieldUpdate(formStateRef.current, detail);
-
-      agent.setState({
-        ...agent.state,
-        ...formStateRef.current,
-      });
-    };
-
-    document.addEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
-
-    return () => {
-      document.removeEventListener(FIELD_UPDATE_EVENT, onFieldUpdate);
-    };
-  }, [agent]);
-
-  useEffect(() => {
-    const nextCategoryId = selectedCategory ? Number(selectedCategory) : null;
-    if (formStateRef.current.category_id !== nextCategoryId) {
-      formStateRef.current = {
-        category_id: nextCategoryId,
-        form_fields: {},
-      };
-      agent.setState({
-        ...agent.state,
-        ...formStateRef.current,
-      });
-    }
-  }, [agent, selectedCategory]);
 
   const suggestions = useFollowUpSuggestions(agent);
 

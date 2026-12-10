@@ -191,7 +191,7 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
             "current_agent": "form_filler_agent",
             "category_id": 99,
             "form_schema": {"fields": []},
-            "form_fields": {"new_subject": "Valore nuovo"},
+            "form_fields": {},
         },
     )
 
@@ -238,6 +238,8 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         # A form opened from triage must activate the form filler.
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
         form_opened_from_triage = await synchronization_node(
         state={
             "current_agent": "triage_agent",
@@ -252,6 +254,8 @@ class UniTicketAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         # An intentional triage handoff must be preserved while the category stays open.
+        context = make_conversation_context(uniticket)
+        context = ConversationContext(**{**vars(context), "category_id": 67})
         triage_handoff = await synchronization_node(
         state={
             "current_agent": "triage_agent",

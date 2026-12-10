@@ -94,6 +94,9 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
 
     if category_id == previous_category_id:
         form_fields = state.get("form_fields") or {}
+    else:
+        # Switching tickets activates the form field.
+        current_agent = "form_filler_agent"
 
     return {
         "current_agent": current_agent,

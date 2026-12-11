@@ -1,6 +1,7 @@
 """Tool per compilare e validare il modulo aperto."""
 
 import json
+import re
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -52,6 +53,9 @@ def _is_scalar(item: Any) -> bool:
 
 # Una data e un'ora d'esempio: mostrano al modello i formati del campo meglio dei codici di strftime.
 SAMPLE_MOMENT = datetime(2026, 12, 31, 9, 30)
+# I numeri come li legge un campo numerico del browser: "3,5" o "tre" li scarta e il campo resta vuoto.
+_INTEGER = re.compile(r"-?\d+")
+_NUMBER = re.compile(r"-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?")
 
 
 def _choice_error(field: FormField, values: list[Any]) -> dict | None:
@@ -89,7 +93,8 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
 
     None svuota sempre il campo. Una scelta deve essere tra le opzioni; una scelta multipla vuole una lista
     (un valore singolo diventa una lista di un elemento); una casella vuole true o false; date e ore devono
-    essere in uno dei formati che il modulo accetta; un allegato lo aggiunge solo l'utente.
+    essere in uno dei formati che il modulo accetta; un numero va scritto con le cifre e il punto per i decimali;
+    un allegato lo aggiunge solo l'utente.
     """
     if value is None:
         return None, None
@@ -118,6 +123,14 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
         return value, {
             "error": f"Il campo '{field.id}' vuole un valore in uno di questi formati, come negli esempi: {examples}."
         }
+    if field.type in ("integer", "number"):
+        integer = field.type == "integer"
+        text = "" if isinstance(value, bool) else str(value).strip()
+        if value == "" or (_INTEGER if integer else _NUMBER).fullmatch(text):
+            return text, None
+        written = "un numero intero scritto con le cifre, come 3" if integer else (
+            "un numero scritto con le cifre e il punto per i decimali, come 3.5")
+        return value, {"error": f"Il campo '{field.id}' vuole {written}."}
     if field.type == "file":
         return value, {
             "error": f"Il campo '{field.id}' è un allegato: l'assistente non può caricarlo, lo aggiunge l'utente."
@@ -153,7 +166,8 @@ async def set_field(
     Args:
         field_id: Identificativo del campo da aggiornare nel form aperto.
         value: Valore da assegnare al campo. Per choice e multiple_choice il value delle choices (per
-            multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false.
+            multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false,
+            per i numeri le cifre con il punto per i decimali.
         overwrite: true solo se l'utente ha chiesto esplicitamente di cambiare un campo che nel modulo ha già un valore.
     """
     normalized_field_id = str(field_id)

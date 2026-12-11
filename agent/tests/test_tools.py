@@ -372,6 +372,33 @@ def test_set_field_rejects_a_date_in_another_format_and_shows_the_formats(value)
     assert "31/12/2026" in result["error"] and "2026-12-31" in result["error"]
 
 
+
+@pytest.mark.parametrize("field_type, value, sent", [
+    ("integer", 3, "3"),
+    ("integer", " 12 ", "12"),
+    ("number", 3.5, "3.5"),
+    ("number", "-0.25", "-0.25"),
+    ("number", "", ""),
+])
+def test_set_field_takes_a_number_as_the_browser_reads_it(field_type, value, sent):
+    result, _ = run_set_field(open_form(make_field("importo", field_type=field_type)), "importo", value)
+
+    assert sent_value(result) == sent
+
+
+@pytest.mark.parametrize("field_type, value", [
+    ("number", "3,5"),
+    ("number", "tre"),
+    ("number", True),
+    ("number", "1_000"),
+    ("integer", "3.5"),
+])
+def test_set_field_rejects_a_number_the_browser_cannot_read(field_type, value):
+    result, _ = run_set_field(open_form(make_field("importo", field_type=field_type)), "importo", value)
+
+    assert result["ok"] is False
+    assert "con le cifre" in result["error"]
+
 def test_set_field_does_not_upload_attachments():
     result, _ = run_set_field(open_form(make_field("allegato", field_type="file")), "allegato", "documento.pdf")
 

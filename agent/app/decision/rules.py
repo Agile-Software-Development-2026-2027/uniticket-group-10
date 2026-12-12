@@ -8,8 +8,7 @@ la stima in una decisione: si prova senza modello e si capisce perché ha deciso
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import Enum, auto
-from typing import Literal
+from enum import Enum, StrEnum, auto
 
 from ..client.api import TicketCategory
 
@@ -24,10 +23,19 @@ MAX_OPTIONS = 5
 
 
 class Hypothesis(Enum):
-    """Le due ipotesi che non sono una categoria: distinte anche dall'azione "NO_MATCH" di una decisione."""
+    """Le due ipotesi che non sono una categoria: distinte anche dall'azione `Action.NO_MATCH` di una decisione."""
 
     NO_MATCH = auto()  # nessuna categoria va bene
     NEEDS_INFO = auto()  # l'utente ha detto troppo poco
+
+
+class Action(StrEnum):
+    """Cosa fare dei candidati. È una stringa: va nel risultato del tool per l'LLM e ne torna uguale."""
+
+    # Valori scritti a mano: auto() in uno StrEnum darebbe "propose", mentre il prompt dice "PROPOSE".
+    PROPOSE = "PROPOSE"
+    ASK = "ASK"
+    NO_MATCH = "NO_MATCH"
 
 
 @dataclass
@@ -67,7 +75,7 @@ def likely_hypotheses(estimate: Estimate) -> list[TicketCategory | Hypothesis]:
 class Decision:
     """Cosa fare e con quali categorie, dalla più probabile."""
 
-    action: Literal["PROPOSE", "ASK", "NO_MATCH"]
+    action: Action
     categories: list[TicketCategory] = field(default_factory=list)
     # In una domanda (ASK): l'ipotesi più probabile è che nessuna categoria vada bene.
     no_match_likely: bool = False
@@ -78,11 +86,11 @@ def decide(estimate: Estimate) -> Decision:
     likely = likely_hypotheses(estimate)
     categories = [hypothesis for hypothesis in likely if isinstance(hypothesis, TicketCategory)]
     if likely == [Hypothesis.NO_MATCH]:
-        return Decision("NO_MATCH")
+        return Decision(Action.NO_MATCH)
     only_categories = len(categories) == len(likely)
     if categories and only_categories and len(categories) <= MAX_OPTIONS:
-        return Decision("PROPOSE", categories)
-    return Decision("ASK", categories[:MAX_OPTIONS], no_match_likely=likely[:1] == [Hypothesis.NO_MATCH])
+        return Decision(Action.PROPOSE, categories)
+    return Decision(Action.ASK, categories[:MAX_OPTIONS], no_match_likely=likely[:1] == [Hypothesis.NO_MATCH])
 
 
 def stop_asking(decision: Decision, asked: int) -> Decision:
@@ -91,8 +99,8 @@ def stop_asking(decision: Decision, asked: int) -> Decision:
     `asked` è quante domande sono già state fatte per questa richiesta. In quel caso la categoria giusta,
     se esiste, non è tra i candidati: un'altra domanda sugli stessi non la farebbe comparire.
     """
-    if decision.action == "ASK" and decision.no_match_likely and asked >= 1:
-        return Decision("NO_MATCH")
+    if decision.action == Action.ASK and decision.no_match_likely and asked >= 1:
+        return Decision(Action.NO_MATCH)
     return decision
 
 
@@ -107,5 +115,5 @@ def decide_with(model: DecisionModel, query: str, candidates: list[TicketCategor
         estimate = model.estimate(query, sent)
     except Exception:  # qualunque modello e qualunque guasto: la conversazione non deve cadere
         logger.exception("Il modello di decisione non ha dato una stima: si chiede all'utente")
-        return Decision("ASK", sent[:MAX_OPTIONS])
+        return Decision(Action.ASK, sent[:MAX_OPTIONS])
     return decide(estimate)

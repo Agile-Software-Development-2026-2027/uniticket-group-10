@@ -1,6 +1,5 @@
 """Costruisce il flusso che cerca e propone le tipologie di richiesta."""
 
-import json
 from typing import Literal
 from uuid import uuid4
 
@@ -10,9 +9,10 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from ..decision.departments import department_list
+from ..conversation import find_result
 from ..guardrail.node import visible
-from ..tools.triage import find_ticket_categories, suggest_tickets, triage_tools
+from ..tools.triage import suggest_tickets, triage_tools
+from .departments import department_list
 
 
 TRIAGE_SYSTEM_PROMPT = """Sei l'assistente UniTicket. Aiuta l'utente a trovare il servizio
@@ -47,6 +47,8 @@ Poi segui l'azione che find_ticket_categories restituisce:
   come card anche in questo caso: l'utente può aprirne una, quindi non ripeterne l'elenco. Se non ce
   ne sono, chiedi all'utente di spiegare meglio cosa gli serve.
 - NO_MATCH: di' che nel catalogo non c'è un servizio adatto alla richiesta.
+Quando fai una domanda all'utente, scrivi al massimo tre frasi brevi con una sola domanda: non elencare
+i moduli, che vede già nelle card, e non citare decreti o norme se non sono l'unica cosa che li distingue.
 Se l'utente dice che le categorie mostrate non sono quelle giuste, chiama di nuovo find_ticket_categories
 con i loro ID in `excluded_category_ids`.
 
@@ -65,8 +67,8 @@ def decided_categories(messages: list[AnyMessage]) -> list[dict]:
     for message in reversed(messages):
         if not isinstance(message, ToolMessage):
             break
-        if message.name == find_ticket_categories.name and message.status == "success":
-            return json.loads(message.content)["categories"]
+        if (result := find_result(message)) is not None:
+            return result["categories"]
     return []
 
 

@@ -124,14 +124,13 @@ function ActiveAssistantSession({
   const [threadId, setThreadId] = useState(initialThreadId);
 
   const { selectedCategory, formFields } = useTicketFormContext();
-  const selectedCategoryRef = useRef(selectedCategory);
-  selectedCategoryRef.current = selectedCategory;
 
   const formStateRef = useRef<FormSyncState>({
     category_id: selectedCategory ? Number(selectedCategory) : null,
     form_fields: formFields,
   });
 
+  // useTicketForm sends an event for every field and a reset when another form opens.
   useEffect(() => {
     const onFieldUpdate = (event: Event) => {
       const detail = (event as CustomEvent<FieldUpdateDetail>).detail;
@@ -147,27 +146,13 @@ function ActiveAssistantSession({
     () =>
       new HttpAgent({
         url,
-        fetch: async (input, init) => {
+        // useAgUiRuntime sends its own state, not agent.state, and refills it from the server's
+        // STATE_SNAPSHOT: the form state is written into the request here, as it leaves.
+        fetch: (input, init) => {
           const body = JSON.parse(String(init?.body ?? "{}"));
-          const categoryId = selectedCategoryRef.current;
-          const hasCategory =
-            categoryId !== null &&
-            categoryId !== "" &&
-            Number.isFinite(Number(categoryId));
-
           return request(input, {
             ...init,
-            body: JSON.stringify({
-              ...body,
-              ...(hasCategory
-                ? {
-                    category_id: Number(categoryId),
-                    form_fields: formStateRef.current.form_fields,
-                  }
-                : {
-                    form_fields: {},
-                  }),
-            }),
+            body: JSON.stringify({ ...body, state: { ...body.state, ...formStateRef.current } }),
           });
         },
         threadId,
@@ -176,6 +161,7 @@ function ActiveAssistantSession({
   );
 
   const suggestions = useFollowUpSuggestions(agent);
+
   const runtime = useAgUiRuntime({
     agent,
     suggestions,

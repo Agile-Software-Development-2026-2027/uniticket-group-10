@@ -14,7 +14,6 @@ from ..client.context import ConversationContext
 from ..conversation import questions_asked
 from ..decision import decide_with, stop_asking
 from ..decision.jev import jev
-from ..guardrail.node import visible
 from .shared import SHARED_TOOLS
 
 
@@ -63,13 +62,11 @@ async def find_ticket_categories(
         excluded_category_ids: ID delle categorie da non considerare, per esempio quelle che l'utente ha già scartato.
     """
     # I candidati vanno a Jev nell'ordine della ricerca, senza passare dall'LLM.
-    # I messaggi fermati dal guardrail restano nello state: le loro parole non devono contare.
-    messages = visible((runtime.state or {}).get("messages", []))
     candidates = await runtime.context.uniticket.search_ticket_categories(
         query, excluded_category_ids=excluded_category_ids or None)
     decision = await to_thread(decide_with, decision_model, query, candidates)
     # Dopo una domanda non se ne fa un'altra se resta più probabile che non ci sia nulla.
-    decision = stop_asking(decision, questions_asked(messages))
+    decision = stop_asking(decision, questions_asked((runtime.state or {}).get("messages", [])))
     return {
         "action": decision.action,
         "categories": [category.model_dump(include=CANDIDATE_FIELDS) for category in decision.categories],

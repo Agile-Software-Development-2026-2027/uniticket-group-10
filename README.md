@@ -42,26 +42,17 @@ docker compose down
 ### Ollama dell'università (opzionale)
 
 Di default l'agente usa l'Ollama locale (`host.docker.internal:11434`). Per usare quello
-dell'università, aggiungi al `.env` (IP, porta e utente te li passa il team):
+dell'università, con Docker acceso, lancia una volta:
 
 ```bash
-COMPOSE_PROFILES=unical
-UNICAL_SSH_TARGET=<utente>@<ip>
-UNICAL_SSH_PORT=<porta>
-OLLAMA_BASE_URL=http://ollama-tunnel.internal:11435
-JEV_BASE_URL=http://ollama-tunnel.internal:11435
+python scripts/setup_unical_tunnel.py
 ```
 
-Al primo `docker compose up --build` il servizio `ollama-tunnel` crea la sua chiave SSH e stampa la
-chiave pubblica:
-
-```bash
-docker compose logs ollama-tunnel
-```
-
-Mandala a chi ha già accesso, che la aggiunge in `~/.ssh/authorized_keys` sul server. Da lì il
-tunnel si collega da solo e si riavvia quando cade. La chiave resta nel volume `ollama-tunnel-ssh`:
-`docker compose down -v` la cancella e va autorizzata di nuovo.
+Lo script chiede utente@IP, porta e il percorso della chiave SSH del team (se in `~/.ssh/config`
+c'è la voce `unical-ollama`, li propone già: basta premere Invio). Poi scrive il `.env`, copia la
+chiave nel volume `ollama-tunnel-ssh` e controlla che Ollama risponda. Da lì basta
+`docker compose up --build`: il tunnel parte con il progetto e si riavvia da solo quando cade.
+`docker compose down -v` cancella la chiave dal volume: in quel caso rilancia lo script.
 
 ## How we work
 

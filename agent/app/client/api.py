@@ -8,7 +8,7 @@ class Structure(BaseModel):
     description: str | None
 
 
-class Catalog(BaseModel):
+class TicketCategory(BaseModel):
     id: int
     name: str
     description: str | None
@@ -55,7 +55,7 @@ class UniTicketAPI(Protocol):
     async def get_structures(self) -> list[Structure]:
         """Return structures with categories available to the current user."""
 
-    async def get_ticket_categories(self) -> list[Catalog]:
+    async def get_ticket_categories(self) -> list[TicketCategory]:
         """Return ticket categories available to the current user."""
 
     async def search_ticket_categories(
@@ -63,7 +63,7 @@ class UniTicketAPI(Protocol):
         query: str,
         excluded_category_ids: list[int] | None = None,
         structure_ids: list[int] | None = None,
-    ) -> list[Catalog]:
+    ) -> list[TicketCategory]:
         """Search available categories, excluding IDs and optionally limiting structures."""
 
     async def validate_form(

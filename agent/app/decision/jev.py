@@ -18,7 +18,7 @@ import os
 import httpx2
 from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Question, TypeSafeClient
 
-from ..client.api import Catalog
+from ..client.api import TicketCategory
 from .prompts import (FITS_FALSE, FITS_QUESTION, FITS_TRUE, FORM_QUESTION, FORM_RULES, VAGUE_FALSE,
                       VAGUE_QUESTION, VAGUE_TRUE)
 from .rules import DecisionModel, Estimate
@@ -44,7 +44,7 @@ def code(index: int) -> str:
     return f"M{index + 1}"
 
 
-def card(category: Catalog, with_structure: bool = False) -> dict:
+def card(category: TicketCategory, with_structure: bool = False) -> dict:
     """Quello che Jev legge di una categoria: cosa offre e, se richiesto, quale struttura la offre."""
     summary = {"titolo": category.name}
     if category.description:
@@ -63,7 +63,7 @@ def yes_no(instructions: dict, true: str, false: str) -> Noul:
     return Noul(instructions=instructions | {"true": true, "false": false}, criteria={"true": true, "false": false})
 
 
-def build_questions(candidates: list[Catalog]) -> dict[str, Question]:
+def build_questions(candidates: list[TicketCategory]) -> dict[str, Question]:
     """Le domande per Jev: se la richiesta è vaga e, per i candidati, quale serve e se serve davvero."""
     questions: dict[str, Question] = {"vago": yes_no({"question": VAGUE_QUESTION}, VAGUE_TRUE, VAGUE_FALSE)}
     if not candidates:  # l'API rifiuta una scelta senza opzioni
@@ -86,7 +86,7 @@ def ramp(noul: float, no: float) -> float:
 
 
 def parse_answers(nouls: dict[str, NoulAnswer], choices: dict[str, ChoiceAnswer],
-                  candidates: list[Catalog]) -> Estimate:
+                  candidates: list[TicketCategory]) -> Estimate:
     """Ricompone le risposte di Jev, divise dall'SDK in sì/no e scelte, in una stima.
 
     servono informazioni = vago
@@ -119,7 +119,7 @@ class JevModel(DecisionModel):
         self.client = TypeSafeClient(api_key=api_key or NO_API_KEY, base_url=base_url,
                                      timeout=httpx2.Timeout(timeout, connect=CONNECT_TIMEOUT), transport=transport)
 
-    def estimate(self, query: str, candidates: list[Catalog]) -> Estimate:
+    def estimate(self, query: str, candidates: list[TicketCategory]) -> Estimate:
         """Manda a Jev la richiesta e le domande sui candidati, e ne legge le risposte."""
         response = self.client.system_one(f"Utente: {query}\n", build_questions(candidates), model=self.model)
         return parse_answers(response.nouls, response.choices, candidates)

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Literal
 
-from ..client.api import Catalog
+from ..client.api import TicketCategory
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ class Hypothesis(Enum):
 class Estimate:
     """La stima del modello: le quote di tutte le ipotesi sommano a 1."""
 
-    categories: list[tuple[Catalog, float]] = field(default_factory=list)
+    categories: list[tuple[TicketCategory, float]] = field(default_factory=list)
     no_match: float = 0.0
     needs_info: float = 0.0
 
@@ -45,11 +45,11 @@ class DecisionModel(ABC):
     max_candidates: int  # quanti candidati accetta al massimo
 
     @abstractmethod
-    def estimate(self, query: str, candidates: list[Catalog]) -> Estimate:
+    def estimate(self, query: str, candidates: list[TicketCategory]) -> Estimate:
         """Quanto è probabile ogni candidato, che nessuno vada bene e che l'utente abbia detto troppo poco."""
 
 
-def likely_hypotheses(estimate: Estimate) -> list[Catalog | Hypothesis]:
+def likely_hypotheses(estimate: Estimate) -> list[TicketCategory | Hypothesis]:
     """Le ipotesi più probabili, prese dalla prima finché insieme non raggiungono la confidenza."""
     hypotheses = [*estimate.categories, (Hypothesis.NO_MATCH, estimate.no_match),
                   (Hypothesis.NEEDS_INFO, estimate.needs_info)]
@@ -68,7 +68,7 @@ class Decision:
     """Cosa fare e con quali categorie, dalla più probabile."""
 
     action: Literal["PROPOSE", "ASK", "NO_MATCH"]
-    categories: list[Catalog] = field(default_factory=list)
+    categories: list[TicketCategory] = field(default_factory=list)
     # In una domanda (ASK): l'ipotesi più probabile è che nessuna categoria vada bene.
     no_match_likely: bool = False
 
@@ -76,7 +76,7 @@ class Decision:
 def decide(estimate: Estimate) -> Decision:
     """Propone se le ipotesi più probabili sono solo poche categorie, altrimenti chiede o dice che non c'è."""
     likely = likely_hypotheses(estimate)
-    categories = [hypothesis for hypothesis in likely if isinstance(hypothesis, Catalog)]
+    categories = [hypothesis for hypothesis in likely if isinstance(hypothesis, TicketCategory)]
     if likely == [Hypothesis.NO_MATCH]:
         return Decision("NO_MATCH")
     only_categories = len(categories) == len(likely)
@@ -96,7 +96,7 @@ def stop_asking(decision: Decision, asked: int) -> Decision:
     return decision
 
 
-def decide_with(model: DecisionModel, query: str, candidates: list[Catalog]) -> Decision:
+def decide_with(model: DecisionModel, query: str, candidates: list[TicketCategory]) -> Decision:
     """La decisione di un modello sui candidati: riceve solo i primi in classifica, quanti ne accetta.
 
     Se il modello non dà una stima (non risponde, o risponde male) non si può né proporre né escludere:

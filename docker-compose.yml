@@ -94,6 +94,39 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Tunnel SSH verso l'Ollama dell'università: parte solo con COMPOSE_PROFILES=unical nel .env (vedi README).
+  # Chiave e known_hosts stanno nel volume, così funziona uguale su Windows, Linux e macOS.
+  ollama-tunnel:
+    profiles: [unical]
+    build:
+      dockerfile_inline: |
+        FROM alpine:3.20
+        RUN apk add --no-cache openssh-client
+    environment:
+      UNICAL_SSH_TARGET: ${UNICAL_SSH_TARGET:-}
+      UNICAL_SSH_PORT: ${UNICAL_SSH_PORT:-22}
+    # Se la connessione cade, ServerAlive fa uscire ssh e restart lo rilancia.
+    command:
+      - sh
+      - -c
+      - |
+        [ -f /root/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -C ollama-tunnel -f /root/.ssh/id_ed25519
+        echo "Chiave pubblica da autorizzare sul server:"
+        cat /root/.ssh/id_ed25519.pub
+        exec ssh -N -i /root/.ssh/id_ed25519 -p "$$UNICAL_SSH_PORT" \
+          -L 0.0.0.0:11435:127.0.0.1:11500 \
+          -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes \
+          -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+          "$$UNICAL_SSH_TARGET"
+    volumes:
+      - ollama-tunnel-ssh:/root/.ssh
+    # Ollama on loopback answers 403 to a Host header that is not local: ".internal" is accepted.
+    networks:
+      default:
+        aliases: [ollama-tunnel.internal]
+    restart: unless-stopped
+
 volumes:
   uniticket-data:
   qdrant-data:
+  ollama-tunnel-ssh:

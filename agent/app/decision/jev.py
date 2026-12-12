@@ -48,7 +48,7 @@ def card(category: TicketCategory, with_structure: bool = False) -> dict:
     """Quello che Jev legge di una categoria: cosa offre e, se richiesto, quale struttura la offre."""
     summary = {"titolo": category.name}
     if category.description:
-        summary["descrizione"] = category.description[:MAX_DESCRIPTION_CHARS]
+        summary["descrizione"] = category.description[:MAX_DESCRIPTION_CHARS] #should we really truncate it?
     if with_structure and category.structure_name:
         summary["struttura"] = category.structure_name
     return summary

@@ -48,11 +48,12 @@ dell'università, con Docker acceso, lancia una volta:
 python scripts/setup_unical_tunnel.py
 ```
 
-Lo script chiede utente@IP, porta e il percorso della chiave SSH del team (se in `~/.ssh/config`
-c'è la voce `unical-ollama`, li propone già: basta premere Invio). Poi scrive il `.env`, copia la
-chiave nel volume `ollama-tunnel-ssh` e controlla che Ollama risponda. Da lì basta
-`docker compose up --build`: il tunnel parte con il progetto e si riavvia da solo quando cade.
-`docker compose down -v` cancella la chiave dal volume: in quel caso rilancia lo script.
+Lo script chiede utente@IP e porta del server (te li passa il team), crea una chiave SSH per il tuo
+computer dentro il volume `ollama-tunnel-ssh` e la autorizza sul server: la password dell'account
+la chiede solo la prima volta e non la salva. Poi scrive il `.env` e controlla che Ollama risponda.
+Da lì basta `docker compose up --build`: il tunnel parte con il progetto e si riavvia da solo
+quando cade. Su Windows lancialo da PowerShell. Dopo `docker compose down -v` la chiave non c'è
+più: rilancia lo script, che sostituisce sul server la chiave vecchia del tuo computer.
 
 ## How we work
 

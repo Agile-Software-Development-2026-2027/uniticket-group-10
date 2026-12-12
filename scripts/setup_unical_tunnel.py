@@ -1,11 +1,14 @@
 """Configura il tunnel SSH verso l'Ollama dell'università (Windows, Linux e macOS).
 
-Scrive il .env, copia la tua chiave SSH nel volume del servizio ollama-tunnel e controlla
-che Ollama risponda. Va lanciato una volta, poi basta "docker compose up".
+Scrive il .env, crea una chiave SSH nel volume del servizio ollama-tunnel e la autorizza sul
+server: la password dell'account serve solo la prima volta e non viene salvata.
+Poi basta "docker compose up".
 
     python scripts/setup_unical_tunnel.py
 """
 
+import platform
+import re
 import subprocess
 import sys
 import time
@@ -15,32 +18,37 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV = ROOT / ".env"
 URL = "http://ollama-tunnel.internal:11435"
 
+# Gira dentro il container: crea la chiave se manca e, se il server non la accetta ancora,
+# la aggiunge ad authorized_keys entrando con la password (la chiede ssh sul terminale).
+SETUP = r"""
+set -e
+key=/root/.ssh/id_ed25519
+[ -f $key ] || ssh-keygen -q -t ed25519 -N "" -C "ollama-tunnel@$KEY_NAME" -f $key
+opts="-p $UNICAL_SSH_PORT -o StrictHostKeyChecking=accept-new"
+if ssh $opts -o BatchMode=yes "$UNICAL_SSH_TARGET" true 2>/dev/null; then
+  echo "La chiave è già autorizzata sul server."
+else
+  echo "Password dell'account $UNICAL_SSH_TARGET (serve solo ora, non viene salvata):"
+  pub=$(cat $key.pub 2>/dev/null || ssh-keygen -y -P "" -f $key)
+  echo "$pub" | ssh $opts -o PubkeyAuthentication=no "$UNICAL_SSH_TARGET" "$AUTHORIZE"
+fi
+"""
 
-def ssh_config(alias="unical-ollama"):
-    """I valori della voce di ~/.ssh/config, se c'è: fanno da default alle domande."""
-    try:
-        out = subprocess.run(["ssh", "-G", alias], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+# Gira sul server: toglie la chiave vecchia dello stesso computer (stesso commento
+# ollama-tunnel@nome-pc) e aggiunge la nuova. Le altre chiavi restano come sono.
+AUTHORIZE = r"""
+k=$(cat); f=~/.ssh/authorized_keys
+mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch "$f" && chmod 600 "$f"
+awk -v c="${k##* }" '!(c ~ /^ollama-tunnel@/ && $NF == c)' "$f" > "$f.tmp"
+echo "$k" >> "$f.tmp" && cat "$f.tmp" > "$f" && rm "$f.tmp"
+"""
+
+
+def read_env():
+    if not ENV.exists():
         return {}
-    conf = {}
-    for line in out.splitlines():
-        key, _, value = line.partition(" ")
-        conf.setdefault(key, value)  # la prima identityfile è quella della voce
-    return conf if conf.get("hostname") != alias else {}
-
-
-def ask(label, default=""):
-    value = input(f"{label} [{default}]: ").strip() or default
-    if not value:
-        sys.exit(f"Manca: {label}")
-    return value
-
-
-def compose(*args, **kwargs):
-    result = subprocess.run(["docker", "compose", *args], cwd=ROOT, **kwargs)
-    if result.returncode:
-        sys.exit(f"docker compose {args[0]} non è riuscito: Docker è acceso?")
-    return result
+    lines = ENV.read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
 
 
 def set_env(values):
@@ -51,15 +59,21 @@ def set_env(values):
     ENV.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def main():
-    conf = ssh_config()
-    default_target = f"{conf['user']}@{conf['hostname']}" if conf else ""
-    target = ask("Utente e IP del server (utente@ip)", default_target)
-    port = ask("Porta SSH", conf.get("port", ""))
-    key_path = Path(ask("Chiave SSH privata", conf.get("identityfile", "~/.ssh/id_ed25519_unical"))).expanduser()
-    if not key_path.is_file():
-        sys.exit(f"Chiave non trovata: {key_path}")
+def ask(label, default):
+    value = input(f"{label} [{default}]: ").strip() or default
+    if not value:
+        sys.exit(f"Manca: {label}")
+    return value
 
+
+def compose(*args, **kwargs):
+    return subprocess.run(["docker", "compose", *args], cwd=ROOT, **kwargs)
+
+
+def main():
+    env = read_env()
+    target = ask("Utente e IP del server (utente@ip)", env.get("UNICAL_SSH_TARGET", ""))
+    port = ask("Porta SSH", env.get("UNICAL_SSH_PORT", ""))
     set_env({
         "COMPOSE_PROFILES": "unical",
         "UNICAL_SSH_TARGET": target,
@@ -69,23 +83,17 @@ def main():
     })
     print(".env aggiornato.")
 
-    # Una chiave salvata su Windows può avere i CRLF, che ssh non legge.
-    key = key_path.read_bytes().replace(b"\r\n", b"\n")
-    # Il .pub vecchio va tolto: ssh lo offrirebbe al server al posto di questa chiave.
-    copy = ("umask 077; rm -f /root/.ssh/id_ed25519.pub; cat > /root/.ssh/id_ed25519"
-            " && ssh-keygen -y -P '' -f /root/.ssh/id_ed25519 > /dev/null")
-    result = subprocess.run(
-        ["docker", "compose", "run", "--build", "--rm", "-T", "--no-deps", "ollama-tunnel", "sh", "-c", copy],
-        cwd=ROOT, input=key,
-    )
-    if result.returncode:
-        sys.exit("Chiave non valida, o protetta da passphrase (il container non può chiederla).")
-    print("Chiave copiata nel volume del container.")
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", platform.node()) or "pc"
+    setup = compose("run", "--build", "--rm", "--no-deps", "-e", f"KEY_NAME={name}",
+                    "-e", f"AUTHORIZE={AUTHORIZE}", "ollama-tunnel", "sh", "-c", SETUP)
+    if setup.returncode:
+        sys.exit("Chiave non autorizzata: controlla Docker, utente@ip, porta e password.")
 
-    compose("up", "-d", "--build", "--force-recreate", "ollama-tunnel")
+    if compose("up", "-d", "--build", "--force-recreate", "ollama-tunnel").returncode:
+        sys.exit("docker compose up non è riuscito.")
     check = ["exec", "-T", "ollama-tunnel", "wget", "-qO", "/dev/null", "-T", "5", f"{URL}/api/tags"]
     for _ in range(20):
-        if subprocess.run(["docker", "compose", *check], cwd=ROOT, capture_output=True).returncode == 0:
+        if compose(*check, capture_output=True).returncode == 0:
             print("Tunnel attivo: Ollama risponde. Ora avvia il progetto con: docker compose up --build")
             return
         time.sleep(3)

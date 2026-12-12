@@ -1,12 +1,12 @@
 """Dati e modelli finti condivisi dai test."""
 
-from app.client.api import Catalog
+from app.client.api import TicketCategory
 from app.decision import DecisionModel, Estimate
 from app.guardrail import GuardModel
 
 
 def make_category(category_id, name="", structure_id=1, description="", structure_name=""):
-    return Catalog(id=category_id, name=name or f"Categoria {category_id}", structure_id=structure_id,
+    return TicketCategory(id=category_id, name=name or f"Categoria {category_id}", structure_id=structure_id,
                     url=f"/tickets/{category_id}", description=description,
                     structure_name=structure_name)
 

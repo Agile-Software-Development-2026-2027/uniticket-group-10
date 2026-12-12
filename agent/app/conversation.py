@@ -8,6 +8,8 @@ import json
 
 from langchain_core.messages import AnyMessage, ToolMessage
 
+from .decision import Action
+
 # Il tool del triage che cerca e decide.
 FIND_TOOL = "find_ticket_categories"
 
@@ -26,8 +28,8 @@ def questions_asked(messages: list[AnyMessage]) -> int:
     asked = 0
     for message in messages:
         action = (find_result(message) or {}).get("action")
-        if action == "ASK":
+        if action == Action.ASK:
             asked += 1
-        elif action in ("PROPOSE", "NO_MATCH"):
+        elif action in (Action.PROPOSE, Action.NO_MATCH):
             asked = 0
     return asked

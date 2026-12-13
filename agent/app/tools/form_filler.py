@@ -61,20 +61,29 @@ _INTEGER = re.compile(r"-?\d+")
 _NUMBER = re.compile(r"-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?")
 
 
-def _choice_error(field: FormField, values: list[Any]) -> dict | None:
-    """L'errore per i valori che non sono tra le opzioni del campo, con le opzioni ammesse.
+def _choice_values(field: FormField, values: list[Any]) -> tuple[list[Any], dict | None]:
+    """Ripristina gli spazi delle opzioni originali e rifiuta valori estranei o ambigui.
 
     Le opzioni hanno valore ed etichetta: il modello passa spesso l'etichetta, che il widget non sa applicare.
     """
     choices = getattr(field, "constraints", {}).get("choices")
     if not isinstance(choices, list):
-        return None
+        return values, None
     options = [choice for choice in choices if isinstance(choice, dict) and "value" in choice]
     allowed = {str(option["value"]) for option in options}
+    resolved = []
+    for item in values:
+        if isinstance(item, str) and item not in allowed:
+            matches = {str(option["value"]) for option in options
+                       if " ".join(str(option["value"]).split()) == " ".join(item.split())}
+            if len(matches) == 1:
+                item = matches.pop()
+        resolved.append(item)
+    values = resolved
     invalid = [item for item in values if str(item) not in allowed]
     if not invalid:
-        return None
-    return {
+        return values, None
+    return values, {
         "error": (
             f"Valori non ammessi per il campo '{field.id}': {invalid}. "
             "Usa il valore (value) di una delle opzioni, non la sua etichetta (label)."
@@ -105,11 +114,12 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
         values = [value] if _is_scalar(value) else value
         if not isinstance(values, list) or not all(_is_scalar(item) for item in values):
             return value, {"error": f"Il campo '{field.id}' vuole una lista di valori."}
-        return values, _choice_error(field, values)
+        return _choice_values(field, values)
     if field.type == "choice":
         if not _is_scalar(value):
             return value, {"error": f"Il campo '{field.id}' vuole un solo valore."}
-        return value, _choice_error(field, [value])
+        values, error = _choice_values(field, [value])
+        return values[0], error
     if field.type == "boolean":
         if isinstance(value, str) and value.strip().lower() in ("true", "false"):
             value = value.strip().lower() == "true"
@@ -239,12 +249,9 @@ async def set_field(
                 "l'utente te lo chiede esplicitamente: in quel caso richiama set_field con overwrite=true."
             ),
         }
-
-
-    updated_fields = current_fields | {normalized_field_id: value}
     return Command(
         update={
-            "form_fields": updated_fields,
+            "form_fields": {normalized_field_id: value},
             "messages": [
                 ToolMessage(
                     content=json.dumps(

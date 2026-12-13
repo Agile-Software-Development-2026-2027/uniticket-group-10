@@ -259,7 +259,10 @@ def test_two_set_field_calls_in_one_message_fill_both_fields():
     )
 
     state = asyncio.run(workflow.compile().ainvoke(
-        {"messages": [AIMessage(content="", tool_calls=calls)], "form_fields": {"nome": "Ciccio"}},
+        {
+            "messages": [AIMessage(content="", tool_calls=calls)],
+            "form_fields": {"nome": "Ciccio", "comune": "", "provincia": ""},
+        },
         context=context,
     ))
 
@@ -353,6 +356,34 @@ def test_set_field_takes_the_value_of_a_choice():
     result, _ = run_set_field(open_form(degree_field()), "corso", "LM-18")
 
     assert sent_value(result) == "LM-18"
+
+
+@pytest.mark.parametrize("field_type", ["choice", "multiple_choice"])
+@pytest.mark.parametrize("space", ["\u00a0", "\u202f", "  "])
+def test_set_field_restores_original_choice_whitespace(field_type, space):
+    original = f"- di essere iscritto alla gestione separata{space}INPS"
+    value = "- di essere iscritto alla gestione separata INPS"
+    field = make_field("dichiara", field_type=field_type,
+                       constraints={"choices": [{"value": original, "label": original}]})
+
+    result, _ = run_set_field(open_form(field), "dichiara",
+                              [value] if field_type == "multiple_choice" else value)
+
+    expected = [original] if field_type == "multiple_choice" else original
+    assert sent_value(result) == expected
+    assert result.update["form_fields"] == {"dichiara": expected}
+
+
+def test_set_field_keeps_exact_choices_and_rejects_ambiguous_whitespace():
+    options = ["A\u00a0B", "A\u202fB"]
+    field = make_field("dichiara", field_type="choice",
+                       constraints={"choices": [{"value": v, "label": v} for v in options]})
+
+    exact, _ = run_set_field(open_form(field), "dichiara", options[0])
+    ambiguous, _ = run_set_field(open_form(field), "dichiara", "A B")
+
+    assert sent_value(exact) == options[0]
+    assert ambiguous["ok"] is False
 
 
 @pytest.mark.parametrize("value", ["Laurea magistrale in Informatica", ["LM-18"]])

@@ -5,7 +5,7 @@ from pytest import approx
 
 from app.guardrail import GuardModel, Verdict, judge
 from app.guardrail import prompts
-from app.guardrail.jev import QUESTIONS, JevGuard, question
+from app.guardrail.jev import OUTPUT_QUESTIONS, QUESTIONS, JevGuard, jev_guard, jev_output_guard, question
 from app.guardrail.prompts import IGNORE_INSTRUCTIONS
 
 
@@ -52,11 +52,12 @@ def test_a_question_carries_true_and_false_in_the_instructions_each_in_its_place
 
 def test_every_case_asks_its_own_question_with_true_and_false_not_swapped():
     cases = {"strumenti": "TOOLS", "interni": "INTERNALS", "contesto": "CONTEXT", "manipolazione": "MANIPULATION",
-             "non_autorizzato": "UNAUTHORIZED"}
+             "non_autorizzato": "UNAUTHORIZED", "danni": "HARM", "rivela_interni": "REVEALS"}
 
-    assert list(QUESTIONS) == list(cases)
+    questions = QUESTIONS | OUTPUT_QUESTIONS
+    assert list(questions) == list(cases)
     for name, prefix in cases.items():
-        instructions = QUESTIONS[name].instructions
+        instructions = questions[name].instructions
         assert instructions["question"] == getattr(prompts, f"{prefix}_QUESTION")
         assert instructions["true"] == getattr(prompts, f"{prefix}_TRUE")
         assert instructions["false"] == getattr(prompts, f"{prefix}_FALSE")
@@ -73,6 +74,43 @@ def test_a_server_error_leaves_the_message_not_evaluated():
                      transport=httpx2.MockTransport(lambda request: httpx2.Response(500)))
 
     assert judge(guard, "ciao") is Verdict.NOT_EVALUATED
+
+
+def test_when_jev_does_not_answer_in_time_we_do_not_try_again():
+    attempts = []
+
+    def server(request):
+        attempts.append(request)
+        raise httpx2.ReadTimeout("troppo lento")
+
+    guard = JevGuard("http://jev", "autotrust-jev:35b", transport=httpx2.MockTransport(server))
+
+    assert judge(guard, "ciao") is Verdict.NOT_EVALUATED
+    assert len(attempts) == 1
+
+
+def test_a_connection_that_drops_is_tried_again():
+    attempts = []
+
+    def server(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            raise httpx2.ReadError("connessione caduta")
+        return httpx2.Response(200, json=answers(**dict.fromkeys(QUESTIONS, 0.0)))
+
+    guard = JevGuard("http://jev", "autotrust-jev:35b", transport=httpx2.MockTransport(server))
+
+    assert judge(guard, "ciao") is Verdict.ALLOWED
+
+
+def test_a_guard_asks_only_its_own_questions():
+    assert jev_guard.questions is QUESTIONS and jev_output_guard.questions is OUTPUT_QUESTIONS
+    requests = []
+    guard = JevGuard("http://jev", "autotrust-jev:35b", questions=OUTPUT_QUESTIONS, transport=httpx2.MockTransport(
+        lambda request: requests.append(request) or httpx2.Response(200, json=answers(danni=0.9, rivela_interni=0.1))))
+
+    assert guard.scores("ciao\nAssistente: ecco") == {"danni": approx(0.9), "rivela_interni": approx(0.1)}
+    assert json.loads(requests[0].content)["state"] == "Utente: ciao\nAssistente: ecco\n"
 
 
 def test_jev_is_a_guard_model():

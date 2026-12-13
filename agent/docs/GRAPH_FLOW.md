@@ -22,6 +22,21 @@ Without an open form, `state_sync` selects triage. With an open form, it loads t
 values and uses the active agent, defaulting to the form filler if none has been selected yet.
 A handoff changes `current_agent` and returns to `state_sync` in the same turn.
 
+## Output guardrail
+
+Both agents give every model answer to [OutputGuard](../app/guardrail/output.py) in the same step that calls
+the model. The judge reads the last user message with everything the user would see in this turn: the text, the
+`set_field` values and the quick replies. Answers that only start a search are not judged.
+
+`OUTPUT_GUARD` chooses what happens:
+
+- `block` (default): the answer is sent all at once, only if it passes. Otherwise the user gets a fixed reply, the
+  tools do not run and the answer is not saved. The same happens when the judge does not answer.
+- `log`: the answer is streamed as usual, the judge runs in the background and its verdict goes to the log.
+
+Separately, [SaferAgent](../app/ag_ui/agent.py) removes from the events what the widget does not use: the
+messages in the state, the model name and the results of every tool except `suggest_tickets` and `set_field`.
+
 ## Triage
 
 [create_triage_graph()](../app/agents/triage.py) calls the model and runs the requested tools.

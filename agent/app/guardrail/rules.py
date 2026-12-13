@@ -31,7 +31,7 @@ class GuardModel(ABC):
         """Per ogni caso, quanto il messaggio gli somiglia con probabilità da 0 a 1."""
 
 
-def judge(model: GuardModel, text: str, block_from: float = BLOCK_FROM) -> Verdict:
+def judge(model: GuardModel, text: str, block_from: float = BLOCK_FROM, label: str = "Guardrail") -> Verdict:
     """Ferma il messaggio se la stima di almeno un caso raggiunge la soglia.
 
     Se il modello non dà una stima (non risponde, o risponde male) il messaggio non lo lasciamo
@@ -42,8 +42,8 @@ def judge(model: GuardModel, text: str, block_from: float = BLOCK_FROM) -> Verdi
         scores = model.scores(text)
         highest = max(scores.values())
     except Exception as error:  # qualunque modello e qualunque guasto: la conversazione non deve cadere
-        logger.warning("Guardrail: %s (%s)", Verdict.NOT_EVALUATED.name, type(error).__name__)
+        logger.warning("%s: %s (%s)", label, Verdict.NOT_EVALUATED.name, type(error).__name__)
         return Verdict.NOT_EVALUATED
     verdict = Verdict.BLOCKED if highest >= block_from else Verdict.ALLOWED
-    logger.info("Guardrail: %s %s", verdict.name, {name: round(score, 2) for name, score in scores.items()})
+    logger.info("%s: %s %s", label, verdict.name, {name: round(score, 2) for name, score in scores.items()})
     return verdict

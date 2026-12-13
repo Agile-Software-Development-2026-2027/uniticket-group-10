@@ -8,6 +8,7 @@ from langchain_core.language_models import BaseChatModel
 
 from ..client.context import ConversationContext
 from ..guardrail.node import HideStopped
+from ..guardrail.output import CheckAnswer, OutputGuard
 from ..tools.form_filler import form_filler_tools
 
 
@@ -168,7 +169,7 @@ that the form is ready for review.
 Respond in the user's language."""
 
 
-def create_form_filler_agent(model: BaseChatModel):
+def create_form_filler_agent(model: BaseChatModel, output_guard: OutputGuard):
     """Configura il form filler con il suo prompt, i suoi tool e il contesto."""
     return create_agent(
         model=model,
@@ -176,6 +177,6 @@ def create_form_filler_agent(model: BaseChatModel):
         system_prompt=FORM_FILLER_SYSTEM_PROMPT,
         state_schema=FormFillerState,
         context_schema=ConversationContext,
-        # Esclude i messaggi fermati dal guardrail.
-        middleware=[HideStopped()],
+        # Giudica le risposte del modello ed esclude i messaggi fermati dal guardrail.
+        middleware=[CheckAnswer(output_guard), HideStopped()],
     )

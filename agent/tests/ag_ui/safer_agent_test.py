@@ -13,6 +13,7 @@ from ag_ui.core import (
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
+    TokenUsage,
     ToolCallEndEvent,
     ToolCallResultEvent,
     ToolCallStartEvent,
@@ -21,6 +22,8 @@ from ag_ui_langgraph import LangGraphAgent
 from langgraph.graph import END, START, StateGraph
 
 from app.ag_ui.agent import SaferAgent
+
+CARDS = '{"tickets": []}'
 
 
 def make_graph():
@@ -45,9 +48,9 @@ class SaferAgentTest(unittest.IsolatedAsyncioTestCase):
             TextMessageStartEvent(type=EventType.TEXT_MESSAGE_START, message_id="message-1", role="assistant"),
             TextMessageContentEvent(type=EventType.TEXT_MESSAGE_CONTENT, message_id="message-1", delta="Ciao"),
             TextMessageEndEvent(type=EventType.TEXT_MESSAGE_END, message_id="message-1"),
-            ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id="tool-1", tool_call_name="get_structures"),
+            ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id="tool-1", tool_call_name="set_field"),
             ToolCallEndEvent(type=EventType.TOOL_CALL_END, tool_call_id="tool-1"),
-            ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="result-1", tool_call_id="tool-1", content="[]"),
+            ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="result-1", tool_call_id="tool-1", content='{"ok": true}'),
             RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id="thread-1", run_id="run-1"),
             StateSnapshotEvent(type=EventType.STATE_SNAPSHOT,snapshot={"form_fields": {"subject": "Ciao"}},),
         ]
@@ -65,8 +68,31 @@ class SaferAgentTest(unittest.IsolatedAsyncioTestCase):
             received = [event async for event in self.agent.run(self.input)]
 
         self.assertEqual(received, allowed_events)
-        for actual, expected in zip(received, allowed_events):
-            self.assertIs(actual, expected)
+
+    async def test_the_browser_receives_only_what_the_widget_uses(self):
+        async def events(agent, input):
+            yield StateSnapshotEvent(type=EventType.STATE_SNAPSHOT, snapshot={
+                "messages": [{"content": "SEGRETO"}], "form_schema": {"id": "SEGRETO"}, "form_fields": {"nome": "Ada"}})
+            yield ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id="1", tool_call_name="search_unical_web")
+            yield ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="r1", tool_call_id="1", content="SEGRETO")
+            # senza l'inizio della chiamata non sappiamo di che tool è il risultato, quindi lo nascondiamo
+            yield ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="r2", tool_call_id="2", content="SEGRETO")
+            # un campo non scritto: l'errore può ripetere quello che ha scritto il modello
+            yield ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id="3", tool_call_name="set_field")
+            yield ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="r3", tool_call_id="3",
+                                      content='{"ok": false, "field_id": "SEGRETO"}')
+            yield ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id="4", tool_call_name="suggest_tickets")
+            yield ToolCallResultEvent(type=EventType.TOOL_CALL_RESULT, message_id="r4", tool_call_id="4", content=CARDS)
+            yield RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id="thread-1", run_id="run-1",
+                                   usage=[TokenUsage(provider="ollama", model="SEGRETO")])
+
+        with patch.object(LangGraphAgent, "run", events):
+            received = [event async for event in self.agent.run(self.input)]
+
+        self.assertEqual(received[0].snapshot, {"form_fields": {"nome": "Ada"}})
+        self.assertNotIn("SEGRETO", "".join(event.model_dump_json() for event in received))
+        results = [event.content for event in received if event.type == EventType.TOOL_CALL_RESULT]
+        self.assertEqual(results, ["true", "true", '{"ok": false}', CARDS])
 
     async def test_none_allows_all_events(self):
         agent = SaferAgent(name="uniticket", graph=make_graph(), allow_events=None)

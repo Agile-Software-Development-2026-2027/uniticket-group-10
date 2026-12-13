@@ -4,6 +4,7 @@ Diagramma del flusso: agent/docs/GRAPH_FLOW.md.
 """
 
 import json
+import os
 from typing import Any, Literal
 
 from typing_extensions import TypedDict
@@ -16,8 +17,9 @@ from langgraph.runtime import Runtime
 from .agents.form_filler import create_form_filler_agent
 from .agents.triage import create_triage_graph
 from .client.context import ConversationContext
-from .guardrail.jev import jev_guard
+from .guardrail.jev import jev_guard, jev_output_guard
 from .guardrail.node import after_guardrail, make_guardrail_node
+from .guardrail.output import OutputGuard, should_block
 from .llm import llm
 from .tools.triage import get_form_schema
 
@@ -105,9 +107,11 @@ async def synchronization_node(state: GraphState, runtime: Runtime[ConversationC
         "form_fields": initial_values | form_fields,
     }
 
-def create_graph(checkpointer=None, guard_model=None):
-    triage_agent = create_triage_graph(llm)
-    form_filler_agent = create_form_filler_agent(llm)
+def create_graph(checkpointer=None, guard_model=None, output_guard=None):
+    output_guard = output_guard or OutputGuard(jev_output_guard, block=should_block(os.getenv("OUTPUT_GUARD", "")))
+    model = output_guard.hold(llm)
+    triage_agent = create_triage_graph(model, output_guard)
+    form_filler_agent = create_form_filler_agent(model, output_guard)
 
     async def triage_node(state: GraphState, runtime: Runtime[ConversationContext]):
         context_msg = SystemMessage(

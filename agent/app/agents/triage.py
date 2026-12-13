@@ -11,6 +11,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from ..conversation import find_result
 from ..guardrail.node import visible
+from ..guardrail.output import OutputGuard
 from ..tools.triage import suggest_tickets, triage_tools
 from .departments import department_list
 
@@ -88,7 +89,7 @@ def propose(state: MessagesState) -> dict:
     return {"messages": [AIMessage(content="", tool_calls=[call])]}
 
 
-def create_triage_graph(model: BaseChatModel):
+def create_triage_graph(model: BaseChatModel, output_guard: OutputGuard):
     """Il triage: l'assistente conversa e, quando serve, cerca; le card le mostra il grafo."""
 
     # Passa al modello il prompt e i tool del triage.
@@ -96,7 +97,8 @@ def create_triage_graph(model: BaseChatModel):
         bound_model = model.bind_tools(triage_tools)
         messages = [SystemMessage(content=TRIAGE_SYSTEM_PROMPT), *visible(state["messages"])]
         response = await bound_model.ainvoke(messages, config=config)
-        return {"messages": [response]}
+        # prima di metterla nello state giudichiamo: se blocchiamo, i tool non partono proprio
+        return {"messages": [await output_guard.check(messages, response)]}
 
     workflow = StateGraph(MessagesState)
     workflow.add_node("assistant", call_triage_model)

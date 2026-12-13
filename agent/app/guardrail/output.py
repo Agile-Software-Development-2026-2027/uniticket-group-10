@@ -1,0 +1,117 @@
+"""Il guardrail su quello che scrive l'LLM.
+
+Il nodo all'inizio del grafo guarda solo quello che scrive l'utente. Qui guardiamo la risposta del modello, perché
+una richiesta dannosa può arrivare a pezzi in più messaggi, o da una pagina trovata sul web.
+La controlliamo subito dopo la chiamata al modello: in un nodo dopo sarebbe già salvata nella cronologia.
+
+Con OUTPUT_GUARD si sceglie cosa fare:
+- `log`, il default: scriviamo il verdetto nel log e la risposta esce come sempre, senza aspettare Jev;
+- `block`: la risposta esce tutta insieme, solo se passa.
+"""
+
+import logging
+from asyncio import to_thread
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.callbacks import adispatch_custom_event
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+
+from .node import UNAVAILABLE, new_user_text
+from .rules import GuardModel, Verdict, judge
+
+logger = logging.getLogger(__name__)
+
+# non diamo la colpa alla richiesta dell'utente, perché qui il problema è la nostra risposta
+ANSWER_REFUSAL = ("Non riesco a darti una risposta adatta. Prova a riformulare la richiesta, oppure dimmi quale "
+                  "servizio ti serve.\n\nI can't give you a suitable answer. Try rephrasing your request, or tell "
+                  "me which service you need.")
+
+BLOCK_ANSWER_FROM = 0.5
+# con questi metadati l'adapter AG-UI non manda al browser quello che il modello sta ancora scrivendo
+HOLD = {"emit-messages": False, "emit-tool-calls": False}
+# in modalità log giudichiamo poche risposte alla volta, così i messaggi degli altri utenti non restano in coda
+LOG_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="output-guard")
+
+def should_block(mode: str) -> bool:
+    """Legge OUTPUT_GUARD. Con un valore sbagliato non partiamo, altrimenti crederemmo di bloccare senza farlo."""
+    mode = mode.strip().lower() or "log"
+    if mode not in ("log", "block"):
+        raise ValueError(f"OUTPUT_GUARD può essere log o block, non {mode!r}")
+    logger.info("Guardrail output: modalità %s", mode)
+    return mode == "block"
+
+def shown(answer: AIMessage) -> str:
+    """Quello che l'utente vedrà: il testo, i valori scritti nel modulo e le risposte rapide.
+    
+    Le altre chiamate ai tool, come le ricerche, non le giudichiamo: l'utente non le vede.
+    """
+    parts = [answer.text]
+    for call in answer.tool_calls:
+        if call["name"] == "set_field":
+            parts.append(str(call["args"].get("value", "")))
+        elif call["name"] == "suggest_follow_up_suggestions":
+            parts.append(str(call["args"].get("suggestions", "")))
+    return "\n".join(part for part in parts if part.strip())
+
+def indented(text: str) -> str:
+    """Rientriamo le righe dopo la prima, così nessuno può scriverne una con "Assistente:" che sembri la nostra."""
+    return text.replace("\n", "\n  ")
+
+def exchange(messages: list[AnyMessage], answer: AIMessage) -> str:
+    """Quello che diamo da leggere a Jev: la richiesta e tutto quello che abbiamo risposto in questo turno.
+    
+    Se la risposta è solo "sì, puoi farlo", senza la richiesta non si capisce. Se il modello scrive una parte
+    prima di chiamare un tool e una dopo, l'utente le legge insieme e quindi le giudichiamo insieme.
+    """
+    start = max((i + 1 for i, message in enumerate(messages) if isinstance(message, HumanMessage)), default=0)
+    said = [shown(message) for message in [*messages[start:], answer] if isinstance(message, AIMessage)]
+    request, text = new_user_text(messages[:start]), "\n".join(part for part in said if part)
+    return f"{indented(request)}\nAssistente: {indented(text)}"
+
+class OutputGuard:
+    """Giudica le risposte del modello e, se deve bloccare, le manda al browser solo dopo il giudizio."""
+    
+    def __init__(self, model: GuardModel, block: bool = False):
+        self.model = model
+        self.block = block
+        
+    def hold(self, llm: BaseChatModel) -> BaseChatModel:
+        """Il modello da dare agli agenti: se dobbiamo bloccare, quello che scrive non deve uscire da solo."""
+        return llm.model_copy(update={"metadata": {**(llm.metadata or {}), **HOLD}}) if self.block else llm
+    
+    async def check(self, messages: list[AnyMessage], answer: AIMessage) -> AIMessage:
+        """La risposta da tenere: quella del modello, oppure una fissa senza chiamate ai tool se non passa."""
+        text = exchange(messages, answer) if shown(answer) else ""
+        if not self.block:
+            if text:
+                LOG_POOL.submit(judge, self.model, text, BLOCK_ANSWER_FROM, "Guardrail output (solo log)")
+            return answer
+        verdict = Verdict.ALLOWED
+        if text:
+            verdict = await to_thread(judge, self.model, text, BLOCK_ANSWER_FROM, "Guardrail output")
+        fixed = {Verdict.BLOCKED: ANSWER_REFUSAL, Verdict.NOT_EVALUATED: UNAVAILABLE}.get(verdict)
+        if fixed:
+            answer = AIMessage(content=fixed, id=str(uuid4()))
+        else:
+            # l'adapter riconosce dall'id le chiamate che abbiamo trattenuto e non le manda più. 
+            # Con un id nuovo le manda quando il tool finisce, e il widget scrive il valore nel modulo
+            calls = [{**call, "id": f"call_{uuid4().hex}"} for call in answer.tool_calls]
+            answer = answer.model_copy(update={"id": answer.id or str(uuid4()), "tool_calls": calls})
+        if answer.text:
+            await adispatch_custom_event("manually_emit_message", {"message_id": answer.id, "message": answer.text})
+        return answer
+    
+class CheckAnswer(AgentMiddleware):
+    """Middleware per gli agenti fatti con create_agent: giudica ogni risposta prima che entri nello state."""
+    
+    def __init__(self, guard: OutputGuard):
+        super().__init__()
+        self.guard = guard
+        
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        response.result[-1] = await self.guard.check(request.messages, response.result[-1])
+        return response

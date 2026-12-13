@@ -37,6 +37,9 @@ export const assistantToolkit = defineToolkit({
 La chiave `spritz_tool` deve coincidere esattamente con il nome del tool
 LangGraph. `type: "backend"` indica che il tool viene eseguito sul server.
 
+Aggiungi il nome del tool anche a `SHOWN_RESULTS` in `agent/app/ag_ui/agent.py`: degli altri tool al browser
+non mandiamo il risultato.
+
 ### 3. Aggiungere l’etichetta in italiano e inglese
 
 Aggiungi la chiave `tool.<nome_del_tool>` agli oggetti JSON esistenti, mantenendo

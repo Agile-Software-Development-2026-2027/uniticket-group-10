@@ -1,3 +1,4 @@
+import json
 import logging
 
 from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
@@ -19,14 +20,48 @@ ALLOWED_EVENTS = {
     EventType.STATE_SNAPSHOT,
     EventType.CUSTOM,
 }
+# le card da mostrare e i valori da scrivere nel modulo
+SHOWN_RESULTS = {"suggest_tickets", "set_field"}
+# degli altri tool usati, il widget mostra solo che hanno finito
+HIDDEN_RESULT = "true"
+# se un campo non è stato scritto, il widget deve sapere solo questo
+NOT_APPLIED = '{"ok": false}'
 
 logger = logging.getLogger(__name__)
 
 
 def only_form_fields(state) -> dict:
-    """Dallo state del client teniamo solo form_fields, e solo se è un dizionario."""
+    """Dello state teniamo solo form_fields, se è un dizionario: lo facciamo con quello del client e con il nostro."""
     fields = state.get("form_fields") if isinstance(state, dict) else None
     return {"form_fields": dict(fields)} if isinstance(fields, dict) else {}
+
+def applied(result: str) -> bool:
+    """Ci dice se set_field ha scritto il valore nel modulo"""
+    try:
+        return json.loads(result).get("ok") is True
+    except (ValueError, AttributeError):
+        return False
+    
+def for_browser(event, tool_names: dict[str, str]):
+    """togliamo dall'evento quello che al widget non serve, perché dal browser si può leggere tutto.
+
+    Lo state contiene anche i messaggi, con le chiamate ai tool e i loro argomenti, e i risultati dei tool
+    contengono il testo delle pagine trovate. `tool_names` serve perché il risultato non dice di quale tool è.
+    """
+    if event.type == EventType.TOOL_CALL_START:
+        tool_names[event.tool_call_id] = event.tool_call_name
+    elif event.type == EventType.STATE_SNAPSHOT:
+        return event.model_copy(update={"snapshot": only_form_fields(event.snapshot)})
+    elif event.type == EventType.TOOL_CALL_RESULT:
+        name = tool_names.get(event.tool_call_id)
+        if name not in SHOWN_RESULTS:
+            return event.model_copy(update={"content": HIDDEN_RESULT})
+        if name == "set_field" and not applied(event.content):
+            return event.model_copy(update={"content": NOT_APPLIED})
+    elif event.type == EventType.RUN_FINISHED:
+        # qui l'adapter mette il nome del modello e i token usati
+        return event.model_copy(update={"usage": None})
+    return event
 
 
 class SaferAgent(LangGraphAgent):
@@ -55,6 +90,7 @@ class SaferAgent(LangGraphAgent):
             "resume": None,
             "state": only_form_fields(input.state),
         })
+        tool_names = {}
         async for event in super().run(input):
             if self.allow_events is not None and event.type not in self.allow_events:
                 continue
@@ -62,7 +98,7 @@ class SaferAgent(LangGraphAgent):
                 logger.error(event.message)
                 yield RunErrorEvent(type=EventType.RUN_ERROR, message="An unexpected error occurred.")
             else:
-                yield event
+                yield for_browser(event, tool_names)
 
 
 class UniTicketAgent(SaferAgent):

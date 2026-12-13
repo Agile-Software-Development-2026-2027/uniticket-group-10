@@ -1,7 +1,7 @@
 
 """Costruisce l'agente che aiuta a compilare il modulo aperto."""
 
-from typing import Any
+from typing import Annotated, Any
 
 from langchain.agents import AgentState, create_agent
 from langchain_core.language_models import BaseChatModel
@@ -11,8 +11,19 @@ from ..guardrail.node import HideStopped
 from ..tools.form_filler import form_filler_tools
 
 
+def merge_fields(current: dict[str, Any] | None, update: dict[str, Any] | None) -> dict[str, Any]:
+    """Unisce i campi scritti nello stesso passo: un campo scritto di nuovo prende il valore nuovo.
+
+    Il modello può chiamare set_field su più campi nello stesso messaggio ("Arcavacata, Rende": comune e
+    provincia), e ogni chiamata scrive form_fields. Senza unione LangGraph accetta un solo valore per passo e
+    l'agente si ferma con InvalidUpdateError. Il form filler parte ogni volta dai campi che gli passa il grafo,
+    quindi l'unione non riporta campi di un modulo precedente.
+    """
+    return {**(current or {}), **(update or {})}
+
+
 class FormFillerState(AgentState):
-    form_fields: dict[str, Any]
+    form_fields: Annotated[dict[str, Any], merge_fields]
 
 
 FORM_FILLER_SYSTEM_PROMPT = """#Background#

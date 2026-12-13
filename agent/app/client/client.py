@@ -3,11 +3,11 @@ from typing import Any
 
 import httpx
 
-from .api import Catalog, FormSchema, FormValidationResult, Structure, UniTicketAPI
+from .api import TicketCategory, FormSchema, FormValidationResult, Structure, UniTicketAPI
 from pydantic import TypeAdapter
 
 from .api import (
-    Catalog,
+    TicketCategory,
     FormSchema,
     Structure,
     UniTicketAPI,
@@ -18,7 +18,7 @@ class UniTicketClient(UniTicketAPI):
     # https://pydantic.dev/docs/validation/latest/concepts/type_adapter/
     # it is recommended to create a TypeAdapter for a given type just once and reuse it
     _structure_adapter = TypeAdapter(list[Structure])
-    _ticket_adapter = TypeAdapter(list[Catalog])
+    _ticket_adapter = TypeAdapter(list[TicketCategory])
     _validation_adapter = TypeAdapter(FormValidationResult)
 
     def __init__(self, *, session_cookie: str, base_url: str | None = None):
@@ -42,7 +42,7 @@ class UniTicketClient(UniTicketAPI):
         response.raise_for_status()
         return self._structure_adapter.validate_python(response.json())
 
-    async def get_ticket_categories(self) -> list[Catalog]:
+    async def get_ticket_categories(self) -> list[TicketCategory]:
         response = await self._client.get("assistant/categories/")
         response.raise_for_status()
         return self._ticket_adapter.validate_python(response.json())
@@ -52,7 +52,7 @@ class UniTicketClient(UniTicketAPI):
         query: str,
         excluded_category_ids: list[int] | None = None,
         structure_ids: list[int] | None = None,
-    ) -> list[Catalog]:
+    ) -> list[TicketCategory]:
         response = await self._client.get(
             "assistant/search/",
             params={

@@ -12,6 +12,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
 from app import conversation
+from app.agents.form_filler import FormFillerState
 from app.tools import form_filler, shared, triage as tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
 from app.client.context import ConversationContext, UserContext
@@ -232,6 +233,42 @@ def test_set_field_updates_valid_field_in_opened_form():
     client.get_form_schema.assert_awaited_once_with(10)
 
 
+def test_two_set_field_calls_in_one_message_fill_both_fields():
+    # "Arcavacata, Rende": il modello compila comune e provincia con due set_field nello stesso messaggio.
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10,
+        module_id=1,
+        fields=[make_field("comune", label="Comune di nascita", field_type="text"),
+                make_field("provincia", label="Provincia di nascita", field_type="text")],
+    )
+    workflow = StateGraph(FormFillerState, context_schema=ConversationContext)
+    workflow.add_node("tools", ToolNode([form_filler.set_field]))
+    workflow.add_edge(START, "tools")
+    workflow.add_edge("tools", END)
+    calls = [
+        {"name": "set_field", "args": {"field_id": "comune", "value": "Rende"}, "id": "call-1", "type": "tool_call"},
+        {"name": "set_field", "args": {"field_id": "provincia", "value": "Cosenza"}, "id": "call-2",
+         "type": "tool_call"},
+    ]
+    context = ConversationContext(
+        uniticket=client,
+        user=UserContext(first_name="Ciccio", last_name="Pasticcio", email="ciccio.pasticcio@unical.it",
+                         identifier=676767, is_employee=False),
+        category_id=10,
+    )
+
+    state = asyncio.run(workflow.compile().ainvoke(
+        {
+            "messages": [AIMessage(content="", tool_calls=calls)],
+            "form_fields": {"nome": "Ciccio", "comune": "", "provincia": ""},
+        },
+        context=context,
+    ))
+
+    assert state["form_fields"] == {"nome": "Ciccio", "comune": "Rende", "provincia": "Cosenza"}
+
+
 def reasons_field() -> FormField:
     choices = ["Motivazioni economiche", "Altro (specifica nella sezione successiva)"]
     return make_field(
@@ -321,6 +358,34 @@ def test_set_field_takes_the_value_of_a_choice():
     assert sent_value(result) == "LM-18"
 
 
+@pytest.mark.parametrize("field_type", ["choice", "multiple_choice"])
+@pytest.mark.parametrize("space", ["\u00a0", "\u202f", "  "])
+def test_set_field_restores_original_choice_whitespace(field_type, space):
+    original = f"- di essere iscritto alla gestione separata{space}INPS"
+    value = "- di essere iscritto alla gestione separata INPS"
+    field = make_field("dichiara", field_type=field_type,
+                       constraints={"choices": [{"value": original, "label": original}]})
+
+    result, _ = run_set_field(open_form(field), "dichiara",
+                              [value] if field_type == "multiple_choice" else value)
+
+    expected = [original] if field_type == "multiple_choice" else original
+    assert sent_value(result) == expected
+    assert result.update["form_fields"] == {"dichiara": expected}
+
+
+def test_set_field_keeps_exact_choices_and_rejects_ambiguous_whitespace():
+    options = ["A\u00a0B", "A\u202fB"]
+    field = make_field("dichiara", field_type="choice",
+                       constraints={"choices": [{"value": v, "label": v} for v in options]})
+
+    exact, _ = run_set_field(open_form(field), "dichiara", options[0])
+    ambiguous, _ = run_set_field(open_form(field), "dichiara", "A B")
+
+    assert sent_value(exact) == options[0]
+    assert ambiguous["ok"] is False
+
+
 @pytest.mark.parametrize("value", ["Laurea magistrale in Informatica", ["LM-18"]])
 def test_set_field_rejects_a_label_or_a_list_for_a_choice(value):
     result, _ = run_set_field(open_form(degree_field()), "corso", value)
@@ -357,11 +422,30 @@ def date_field() -> FormField:
     return make_field("nascita", field_type="date", constraints={"input_formats": ["%d/%m/%Y", "%Y-%m-%d"]})
 
 
-@pytest.mark.parametrize("value", ["31/12/2002", "2002-12-31", ""])
-def test_set_field_takes_a_date_in_a_format_of_the_form(value):
+@pytest.mark.parametrize("value, expected", [("31/12/2002", "2002-12-31"), (" 31/12/2002 ", "2002-12-31"),
+                                             ("2002-12-31", "2002-12-31"), ("", "")])
+def test_set_field_sends_a_date_of_the_form_as_the_date_input_reads_it(value, expected):
+    # Nella pagina il campo è un <input type="date">: prende solo aaaa-mm-gg e scarta il resto.
     result, _ = run_set_field(open_form(date_field()), "nascita", value)
 
-    assert sent_value(result) == value
+    assert sent_value(result) == expected
+
+
+def test_set_field_leaves_a_date_as_it_is_when_the_form_does_not_take_the_iso_format():
+    field = make_field("nascita", field_type="date", constraints={"input_formats": ["%d/%m/%Y"]})
+
+    result, _ = run_set_field(open_form(field), "nascita", "31/12/2002")
+
+    assert sent_value(result) == "31/12/2002"
+
+
+def test_set_field_leaves_date_and_time_values_as_they_are():
+    # Data e ora sono un campo di testo nella pagina: il formato del modulo va bene così.
+    field = make_field("inizio", field_type="datetime", constraints={"input_formats": ["%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M"]})
+
+    result, _ = run_set_field(open_form(field), "inizio", "31/12/2002 09:30")
+
+    assert sent_value(result) == "31/12/2002 09:30"
 
 
 @pytest.mark.parametrize("value", ["31 dicembre 2002", "12/31/2002", 20021231])
@@ -371,6 +455,33 @@ def test_set_field_rejects_a_date_in_another_format_and_shows_the_formats(value)
     assert result["ok"] is False
     assert "31/12/2026" in result["error"] and "2026-12-31" in result["error"]
 
+
+
+@pytest.mark.parametrize("field_type, value, sent", [
+    ("integer", 3, "3"),
+    ("integer", " 12 ", "12"),
+    ("number", 3.5, "3.5"),
+    ("number", "-0.25", "-0.25"),
+    ("number", "", ""),
+])
+def test_set_field_takes_a_number_as_the_browser_reads_it(field_type, value, sent):
+    result, _ = run_set_field(open_form(make_field("importo", field_type=field_type)), "importo", value)
+
+    assert sent_value(result) == sent
+
+
+@pytest.mark.parametrize("field_type, value", [
+    ("number", "3,5"),
+    ("number", "tre"),
+    ("number", True),
+    ("number", "1_000"),
+    ("integer", "3.5"),
+])
+def test_set_field_rejects_a_number_the_browser_cannot_read(field_type, value):
+    result, _ = run_set_field(open_form(make_field("importo", field_type=field_type)), "importo", value)
+
+    assert result["ok"] is False
+    assert "con le cifre" in result["error"]
 
 def test_set_field_does_not_upload_attachments():
     result, _ = run_set_field(open_form(make_field("allegato", field_type="file")), "allegato", "documento.pdf")

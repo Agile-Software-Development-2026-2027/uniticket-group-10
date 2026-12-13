@@ -12,6 +12,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
 from app import conversation
+from app.agents.form_filler import FormFillerState
 from app.tools import form_filler, shared, triage as tools
 from app.client.api import FormField, FormSchema, UniTicketAPI
 from app.client.context import ConversationContext, UserContext
@@ -230,6 +231,39 @@ def test_set_field_updates_valid_field_in_opened_form():
     assert tool_message.tool_call_id == "call-set-field"
 
     client.get_form_schema.assert_awaited_once_with(10)
+
+
+def test_two_set_field_calls_in_one_message_fill_both_fields():
+    # "Arcavacata, Rende": il modello compila comune e provincia con due set_field nello stesso messaggio.
+    client = AsyncMock(spec=UniTicketAPI)
+    client.get_form_schema.return_value = FormSchema(
+        category_id=10,
+        module_id=1,
+        fields=[make_field("comune", label="Comune di nascita", field_type="text"),
+                make_field("provincia", label="Provincia di nascita", field_type="text")],
+    )
+    workflow = StateGraph(FormFillerState, context_schema=ConversationContext)
+    workflow.add_node("tools", ToolNode([form_filler.set_field]))
+    workflow.add_edge(START, "tools")
+    workflow.add_edge("tools", END)
+    calls = [
+        {"name": "set_field", "args": {"field_id": "comune", "value": "Rende"}, "id": "call-1", "type": "tool_call"},
+        {"name": "set_field", "args": {"field_id": "provincia", "value": "Cosenza"}, "id": "call-2",
+         "type": "tool_call"},
+    ]
+    context = ConversationContext(
+        uniticket=client,
+        user=UserContext(first_name="Ciccio", last_name="Pasticcio", email="ciccio.pasticcio@unical.it",
+                         identifier=676767, is_employee=False),
+        category_id=10,
+    )
+
+    state = asyncio.run(workflow.compile().ainvoke(
+        {"messages": [AIMessage(content="", tool_calls=calls)], "form_fields": {"nome": "Ciccio"}},
+        context=context,
+    ))
+
+    assert state["form_fields"] == {"nome": "Ciccio", "comune": "Rende", "provincia": "Cosenza"}
 
 
 def reasons_field() -> FormField:

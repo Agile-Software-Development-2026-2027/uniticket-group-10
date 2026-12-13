@@ -391,11 +391,30 @@ def date_field() -> FormField:
     return make_field("nascita", field_type="date", constraints={"input_formats": ["%d/%m/%Y", "%Y-%m-%d"]})
 
 
-@pytest.mark.parametrize("value", ["31/12/2002", "2002-12-31", ""])
-def test_set_field_takes_a_date_in_a_format_of_the_form(value):
+@pytest.mark.parametrize("value, expected", [("31/12/2002", "2002-12-31"), (" 31/12/2002 ", "2002-12-31"),
+                                             ("2002-12-31", "2002-12-31"), ("", "")])
+def test_set_field_sends_a_date_of_the_form_as_the_date_input_reads_it(value, expected):
+    # Nella pagina il campo è un <input type="date">: prende solo aaaa-mm-gg e scarta il resto.
     result, _ = run_set_field(open_form(date_field()), "nascita", value)
 
-    assert sent_value(result) == value
+    assert sent_value(result) == expected
+
+
+def test_set_field_leaves_a_date_as_it_is_when_the_form_does_not_take_the_iso_format():
+    field = make_field("nascita", field_type="date", constraints={"input_formats": ["%d/%m/%Y"]})
+
+    result, _ = run_set_field(open_form(field), "nascita", "31/12/2002")
+
+    assert sent_value(result) == "31/12/2002"
+
+
+def test_set_field_leaves_date_and_time_values_as_they_are():
+    # Data e ora sono un campo di testo nella pagina: il formato del modulo va bene così.
+    field = make_field("inizio", field_type="datetime", constraints={"input_formats": ["%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M"]})
+
+    result, _ = run_set_field(open_form(field), "inizio", "31/12/2002 09:30")
+
+    assert sent_value(result) == "31/12/2002 09:30"
 
 
 @pytest.mark.parametrize("value", ["31 dicembre 2002", "12/31/2002", 20021231])

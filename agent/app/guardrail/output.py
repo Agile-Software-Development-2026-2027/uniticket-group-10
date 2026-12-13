@@ -43,6 +43,12 @@ def should_block(mode: str) -> bool:
     logger.info("Guardrail output: modalità %s", mode)
     return mode == "block"
 
+def button(suggestion) -> str:
+    """Una risposta rapida scritta come un pulsante. Con il dizionario così com'è, Jev bloccava anche quelle innocue."""
+    if not isinstance(suggestion, dict):
+        return str(suggestion)
+    return f'Pulsante "{suggestion.get("title", "")}": {suggestion.get("prompt", "")}'
+
 def shown(answer: AIMessage) -> str:
     """Quello che l'utente vedrà: il testo, i valori scritti nel modulo e le risposte rapide.
     
@@ -53,7 +59,9 @@ def shown(answer: AIMessage) -> str:
         if call["name"] == "set_field":
             parts.append(str(call["args"].get("value", "")))
         elif call["name"] == "suggest_follow_up_suggestions":
-            parts.append(str(call["args"].get("suggestions", "")))
+            suggestions = call["args"].get("suggestions", "")
+            # se il modello sbaglia gli argomenti e non è una lista, giudichiamo quello che ha scritto
+            parts += [button(item) for item in suggestions] if isinstance(suggestions, list) else [str(suggestions)]
     return "\n".join(part for part in parts if part.strip())
 
 def indented(text: str) -> str:

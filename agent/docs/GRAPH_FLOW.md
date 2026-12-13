@@ -30,10 +30,9 @@ the model. The judge reads the last user message with everything the user would 
 
 `OUTPUT_GUARD` chooses what happens:
 
-- `log` (default): the answer is streamed as usual, the judge runs in the background and its verdict goes to
-  the log.
-- `block`: the answer is sent all at once, only if it passes. Otherwise the user gets a fixed reply, the tools
-  do not run and the answer is not saved. The same happens when the judge does not answer.
+- `block` (default): the answer is sent all at once, only if it passes. Otherwise the user gets a fixed reply, the
+  tools do not run and the answer is not saved. The same happens when the judge does not answer.
+- `log`: the answer is streamed as usual, the judge runs in the background and its verdict goes to the log.
 
 Separately, [SaferAgent](../app/ag_ui/agent.py) removes from the events what the widget does not use: the
 messages in the state, the model name and the results of every tool except `suggest_tickets` and `set_field`.

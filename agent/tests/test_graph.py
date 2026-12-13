@@ -26,6 +26,12 @@ class ScriptedModel:
     def bind_tools(self, _tools):
         return self
 
+    # il grafo copia il modello per trattenere le risposte fino al giudizio: a quello finto non serve
+    metadata = None
+
+    def model_copy(self, update=None):
+        return self
+
     async def ainvoke(self, messages, config=None):
         self.seen.append(messages)
         return self.replies.pop(0)

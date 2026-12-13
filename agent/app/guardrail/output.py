@@ -5,8 +5,8 @@ una richiesta dannosa può arrivare a pezzi in più messaggi, o da una pagina tr
 La controlliamo subito dopo la chiamata al modello: in un nodo dopo sarebbe già salvata nella cronologia.
 
 Con OUTPUT_GUARD si sceglie cosa fare:
-- `log`, il default: scriviamo il verdetto nel log e la risposta esce come sempre, senza aspettare Jev;
-- `block`: la risposta esce tutta insieme, solo se passa.
+- `block`, il default: la risposta esce tutta insieme, solo se passa;
+- `log`: scriviamo il verdetto nel log e la risposta esce come sempre, senza aspettare Jev.
 """
 
 import logging
@@ -39,7 +39,7 @@ LOG_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="output-guard")
 
 def should_block(mode: str) -> bool:
     """Legge OUTPUT_GUARD. Con un valore sbagliato non partiamo, altrimenti crederemmo di bloccare senza farlo."""
-    mode = mode.strip().lower() or "log"
+    mode = mode.strip().lower() or "block"
     if mode not in ("log", "block"):
         raise ValueError(f"OUTPUT_GUARD può essere log o block, non {mode!r}")
     logger.info("Guardrail output: modalità %s", mode)
@@ -99,7 +99,7 @@ def exchange(messages: list[AnyMessage], answer: AIMessage, own: set[str] = froz
 class OutputGuard:
     """Giudica le risposte del modello e, se deve bloccare, le manda al browser solo dopo il giudizio."""
     
-    def __init__(self, model: GuardModel, block: bool = False):
+    def __init__(self, model: GuardModel, block: bool = True):
         self.model = model
         self.block = block
         

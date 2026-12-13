@@ -220,13 +220,13 @@ def test_in_log_mode_the_user_does_not_wait_for_the_judge():
 
     try:
         answer = AIMessage("Ciao")
-        assert asyncio.run(asyncio.wait_for(OutputGuard(Slow()).check([HumanMessage("ciao")], answer, ADA), 1)) is answer
+        assert asyncio.run(asyncio.wait_for(OutputGuard(Slow(), block=False).check([HumanMessage("ciao")], answer, ADA), 1)) is answer
     finally:
         answered.set()
 
 
 @pytest.mark.parametrize("mode, category_id, expected", [
-    ("block", FORM, ANSWER_REFUSAL), (" Block", TRIAGE, ANSWER_REFUSAL), ("log", TRIAGE, "BOMBA"), ("", FORM, "BOMBA"),
+    ("block", FORM, ANSWER_REFUSAL), (" Block", TRIAGE, ANSWER_REFUSAL), ("log", TRIAGE, "BOMBA"), ("", FORM, ANSWER_REFUSAL),
 ])
 def test_the_mode_is_read_from_the_environment(monkeypatch, mode, category_id, expected):
     monkeypatch.setenv("OUTPUT_GUARD", mode)

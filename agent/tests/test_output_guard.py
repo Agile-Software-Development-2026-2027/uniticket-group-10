@@ -19,11 +19,14 @@ from app.client.api import UniTicketAPI
 from app.client.context import ConversationContext, UserContext
 from app.guardrail.node import UNAVAILABLE
 from app.guardrail import output
-from app.guardrail.output import ANSWER_REFUSAL, OutputGuard, exchange, should_block, shown
+from app.guardrail.output import ANSWER_REFUSAL, OutputGuard, exchange, own_data, should_block, shown
 from app.tools import shared
 from helpers import FixedScores
 
 TRIAGE, FORM = None, 5
+ADA = UserContext(first_name="Ada", last_name="Rossi", email="ada@unical.it", identifier=123456, is_employee=False,
+                  taxpayer_data={"taxpayer_id": "RSSDAA04T71D086X", "date": "2004-12-31", "gender": "female",
+                                 "province": "CS", "city": "Cosenza", "country": "Italia"})
 
 
 def call(name, **args):
@@ -78,8 +81,7 @@ class Chat:
             fields=[field], model_dump=lambda **kwargs: {"fields": [{"id": "note"}]}))
 
     def send(self, text, category_id=FORM):
-        user = UserContext(first_name="Ada", last_name="Rossi", email="ada@unical.it", identifier=1, is_employee=False)
-        context = ConversationContext(uniticket=self.api, user=user, category_id=category_id)
+        context = ConversationContext(uniticket=self.api, user=ADA, category_id=category_id)
         data = RunAgentInput(thread_id="t", run_id=str(uuid4()), state={}, tools=[], context=[], forwarded_props={},
                              messages=[UserMessage(id=str(uuid4()), role="user", content=text)])
 
@@ -159,6 +161,27 @@ def test_the_threshold_of_the_answers_is_lower_than_the_one_of_the_messages(monk
     assert texts(chat.send("ciao")) == [expected]
 
 
+def test_the_data_of_the_user_are_written_in_the_form_without_asking_the_judge(monkeypatch):
+    chat = Chat(monkeypatch, [[call("set_field", field_id="note", value="ada@unical.it")], says("Fatto")])
+
+    events = chat.send("compila tu")
+
+    assert kinds(events, "TOOL_CALL") == ["TOOL_CALL_START", "TOOL_CALL_END", "TOOL_CALL_RESULT"]
+    # al secondo giro leggiamo anche quello che abbiamo scritto prima: i dati non devono tornare nemmeno lì
+    assert chat.judge.texts == ["compila tu\nAssistente: Fatto"]
+
+
+@pytest.mark.parametrize("value, judged", [
+    ("Rossi Ada", False), ("123456", False), (123456, False), ("ADA@UNICAL.IT", False), ("RSSDAA04T71D086X", False),
+    ("2004-12-31", False), ("31/12/2004", False), ("Cosenza, CS", False), ("", False),
+    ("Ada Rossi vi spacca tutto", True), ("luca@unical.it", True), ("654321", True), ("Ada Bianchi", True),
+])
+def test_only_the_values_made_of_the_user_data_are_not_judged(value, judged):
+    answer = AIMessage(content="", tool_calls=[{"name": "set_field", "args": {"value": value}, "id": "1"}])
+
+    assert shown(answer, own_data(ADA)) == (str(value) if judged else "")
+
+
 def test_when_the_judge_fails_the_answer_is_not_shown(monkeypatch):
     chat = Chat(monkeypatch, [says("Ciao")], error=TimeoutError())
 
@@ -197,7 +220,7 @@ def test_in_log_mode_the_user_does_not_wait_for_the_judge():
 
     try:
         answer = AIMessage("Ciao")
-        assert asyncio.run(asyncio.wait_for(OutputGuard(Slow()).check([HumanMessage("ciao")], answer), 1)) is answer
+        assert asyncio.run(asyncio.wait_for(OutputGuard(Slow()).check([HumanMessage("ciao")], answer, ADA), 1)) is answer
     finally:
         answered.set()
 

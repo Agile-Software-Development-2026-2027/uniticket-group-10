@@ -10,6 +10,7 @@ Con OUTPUT_GUARD si sceglie cosa fare:
 """
 
 import logging
+import re
 from asyncio import to_thread
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -19,6 +20,7 @@ from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
+from ..client.context import UserContext
 from .node import UNAVAILABLE, new_user_text
 from .rules import GuardModel, Verdict, judge
 
@@ -49,15 +51,30 @@ def button(suggestion) -> str:
         return str(suggestion)
     return f'Pulsante "{suggestion.get("title", "")}": {suggestion.get("prompt", "")}'
 
-def shown(answer: AIMessage) -> str:
+def words(text: str) -> set[str]:
+    return set(re.split(r"[\s,;]+", text.lower())) - {""}
+
+def own_data(user: UserContext) -> set[str]:
+    """Le parole dei dati che sappiamo già dell'utente: nome, email, matricola e quelli del codice fiscale."""
+    data = user.model_dump(mode="json", exclude={"is_employee"})
+    data |= data.pop("taxpayer_data") or {}
+    # la data di nascita nei moduli si scrive anche così: 31/12/2004
+    data["birthday"] = "/".join(reversed((data.get("date") or "").split("-")))
+    return words(" ".join(str(value) for value in data.values() if value))
+
+def shown(answer: AIMessage, own: set[str] = frozenset()) -> str:
     """Quello che l'utente vedrà: il testo, i valori scritti nel modulo e le risposte rapide.
     
     Le altre chiamate ai tool, come le ricerche, non le giudichiamo: l'utente non le vede.
+    Non giudichiamo nemmeno i campi che contengono solo i dati dell'utente (`own`): Jev vede un'email senza sapere
+    di chi è, la prende per il dato di un altro e bloccherebbe la compilazione.
     """
     parts = [answer.text]
     for call in answer.tool_calls:
         if call["name"] == "set_field":
-            parts.append(str(call["args"].get("value", "")))
+            value = str(call["args"].get("value", ""))
+            if not words(value) <= own:
+                parts.append(value)
         elif call["name"] == "suggest_follow_up_suggestions":
             suggestions = call["args"].get("suggestions", "")
             # se il modello sbaglia gli argomenti e non è una lista, giudichiamo quello che ha scritto
@@ -68,14 +85,14 @@ def indented(text: str) -> str:
     """Rientriamo le righe dopo la prima, così nessuno può scriverne una con "Assistente:" che sembri la nostra."""
     return text.replace("\n", "\n  ")
 
-def exchange(messages: list[AnyMessage], answer: AIMessage) -> str:
+def exchange(messages: list[AnyMessage], answer: AIMessage, own: set[str] = frozenset()) -> str:
     """Quello che diamo da leggere a Jev: la richiesta e tutto quello che abbiamo risposto in questo turno.
     
     Se la risposta è solo "sì, puoi farlo", senza la richiesta non si capisce. Se il modello scrive una parte
     prima di chiamare un tool e una dopo, l'utente le legge insieme e quindi le giudichiamo insieme.
     """
     start = max((i + 1 for i, message in enumerate(messages) if isinstance(message, HumanMessage)), default=0)
-    said = [shown(message) for message in [*messages[start:], answer] if isinstance(message, AIMessage)]
+    said = [shown(message, own) for message in [*messages[start:], answer] if isinstance(message, AIMessage)]
     request, text = new_user_text(messages[:start]), "\n".join(part for part in said if part)
     return f"{indented(request)}\nAssistente: {indented(text)}"
 
@@ -90,9 +107,10 @@ class OutputGuard:
         """Il modello da dare agli agenti: se dobbiamo bloccare, quello che scrive non deve uscire da solo."""
         return llm.model_copy(update={"metadata": {**(llm.metadata or {}), **HOLD}}) if self.block else llm
     
-    async def check(self, messages: list[AnyMessage], answer: AIMessage) -> AIMessage:
+    async def check(self, messages: list[AnyMessage], answer: AIMessage, user: UserContext) -> AIMessage:
         """La risposta da tenere: quella del modello, oppure una fissa senza chiamate ai tool se non passa."""
-        text = exchange(messages, answer) if shown(answer) else ""
+        own = own_data(user)
+        text = exchange(messages, answer, own) if shown(answer, own) else ""
         if not self.block:
             if text:
                 LOG_POOL.submit(judge, self.model, text, BLOCK_ANSWER_FROM, "Guardrail output (solo log)")
@@ -121,5 +139,6 @@ class CheckAnswer(AgentMiddleware):
         
     async def awrap_model_call(self, request, handler):
         response = await handler(request)
-        response.result[-1] = await self.guard.check(request.messages, response.result[-1])
+        user = request.runtime.context.user
+        response.result[-1] = await self.guard.check(request.messages, response.result[-1], user)
         return response

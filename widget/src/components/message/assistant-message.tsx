@@ -16,7 +16,7 @@ export function AssistantMessage() {
           if (part.type === "text") return <MarkdownText />;
           if (part.type === "tool-call") {
             if (!part.toolUI) return <ToolFallback {...part} />; {/* Se non registri il renderer del tool dentro tool.tsx viene mostrato quello di fallback */}
-            if (!isMessageComplete) return <></>; {/* Suppresses assistant-ui's automatic registered UI fallback. */}
+            if (!isMessageComplete && part.toolName === "suggest_tickets") return <></>; {/* Only the cards wait for the text: set_field fills the form as soon as its result arrives. */}
             return <div className="assistant-tool-ui">{part.toolUI}</div>;
           }
           return null;

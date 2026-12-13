@@ -1,6 +1,7 @@
 """Tool per compilare e validare il modulo aperto."""
 
 import json
+import re
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -52,22 +53,37 @@ def _is_scalar(item: Any) -> bool:
 
 # Una data e un'ora d'esempio: mostrano al modello i formati del campo meglio dei codici di strftime.
 SAMPLE_MOMENT = datetime(2026, 12, 31, 9, 30)
+# Come legge le date un <input type="date">, il campo data delle pagine di uniTicket (widgets/date.html di
+# bootstrap_italia_template): un valore in un altro formato viene scartato e il campo resta vuoto.
+DATE_INPUT_FORMAT = "%Y-%m-%d"
+# I numeri come li legge un campo numerico del browser: "3,5" o "tre" li scarta e il campo resta vuoto.
+_INTEGER = re.compile(r"-?\d+")
+_NUMBER = re.compile(r"-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?")
 
 
-def _choice_error(field: FormField, values: list[Any]) -> dict | None:
-    """L'errore per i valori che non sono tra le opzioni del campo, con le opzioni ammesse.
+def _choice_values(field: FormField, values: list[Any]) -> tuple[list[Any], dict | None]:
+    """Ripristina gli spazi delle opzioni originali e rifiuta valori estranei o ambigui.
 
     Le opzioni hanno valore ed etichetta: il modello passa spesso l'etichetta, che il widget non sa applicare.
     """
     choices = getattr(field, "constraints", {}).get("choices")
     if not isinstance(choices, list):
-        return None
+        return values, None
     options = [choice for choice in choices if isinstance(choice, dict) and "value" in choice]
     allowed = {str(option["value"]) for option in options}
+    resolved = []
+    for item in values:
+        if isinstance(item, str) and item not in allowed:
+            matches = {str(option["value"]) for option in options
+                       if " ".join(str(option["value"]).split()) == " ".join(item.split())}
+            if len(matches) == 1:
+                item = matches.pop()
+        resolved.append(item)
+    values = resolved
     invalid = [item for item in values if str(item) not in allowed]
     if not invalid:
-        return None
-    return {
+        return values, None
+    return values, {
         "error": (
             f"Valori non ammessi per il campo '{field.id}': {invalid}. "
             "Usa il valore (value) di una delle opzioni, non la sua etichetta (label)."
@@ -89,7 +105,8 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
 
     None svuota sempre il campo. Una scelta deve essere tra le opzioni; una scelta multipla vuole una lista
     (un valore singolo diventa una lista di un elemento); una casella vuole true o false; date e ore devono
-    essere in uno dei formati che il modulo accetta; un allegato lo aggiunge solo l'utente.
+    essere in uno dei formati che il modulo accetta, e una data passa in aaaa-mm-gg se il modulo accetta anche
+    quello; un numero va scritto con le cifre e il punto per i decimali; un allegato lo aggiunge solo l'utente.
     """
     if value is None:
         return None, None
@@ -97,11 +114,12 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
         values = [value] if _is_scalar(value) else value
         if not isinstance(values, list) or not all(_is_scalar(item) for item in values):
             return value, {"error": f"Il campo '{field.id}' vuole una lista di valori."}
-        return values, _choice_error(field, values)
+        return _choice_values(field, values)
     if field.type == "choice":
         if not _is_scalar(value):
             return value, {"error": f"Il campo '{field.id}' vuole un solo valore."}
-        return value, _choice_error(field, [value])
+        values, error = _choice_values(field, [value])
+        return values[0], error
     if field.type == "boolean":
         if isinstance(value, str) and value.strip().lower() in ("true", "false"):
             value = value.strip().lower() == "true"
@@ -112,12 +130,23 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
         formats = getattr(field, "constraints", {}).get("input_formats")
         if value == "" or not isinstance(formats, list) or not formats:
             return value, None
-        if isinstance(value, str) and any(_parses(value, item) for item in formats):
+        read_with = next((item for item in formats if isinstance(value, str) and _parses(value, item)), None)
+        if read_with is not None:
+            if field.type == "date" and DATE_INPUT_FORMAT in formats:
+                return datetime.strptime(value.strip(), read_with).strftime(DATE_INPUT_FORMAT), None
             return value, None
         examples = [SAMPLE_MOMENT.strftime(item) for item in formats]
         return value, {
             "error": f"Il campo '{field.id}' vuole un valore in uno di questi formati, come negli esempi: {examples}."
         }
+    if field.type in ("integer", "number"):
+        integer = field.type == "integer"
+        text = "" if isinstance(value, bool) else str(value).strip()
+        if value == "" or (_INTEGER if integer else _NUMBER).fullmatch(text):
+            return text, None
+        written = "un numero intero scritto con le cifre, come 3" if integer else (
+            "un numero scritto con le cifre e il punto per i decimali, come 3.5")
+        return value, {"error": f"Il campo '{field.id}' vuole {written}."}
     if field.type == "file":
         return value, {
             "error": f"Il campo '{field.id}' è un allegato: l'assistente non può caricarlo, lo aggiunge l'utente."
@@ -153,7 +182,8 @@ async def set_field(
     Args:
         field_id: Identificativo del campo da aggiornare nel form aperto.
         value: Valore da assegnare al campo. Per choice e multiple_choice il value delle choices (per
-            multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false.
+            multiple_choice una lista), per date e ore uno dei formati di input_formats, per le caselle true o false,
+            per i numeri le cifre con il punto per i decimali.
         overwrite: true solo se l'utente ha chiesto esplicitamente di cambiare un campo che nel modulo ha già un valore.
     """
     normalized_field_id = str(field_id)
@@ -219,12 +249,9 @@ async def set_field(
                 "l'utente te lo chiede esplicitamente: in quel caso richiama set_field con overwrite=true."
             ),
         }
-
-
-    updated_fields = current_fields | {normalized_field_id: value}
     return Command(
         update={
-            "form_fields": updated_fields,
+            "form_fields": {normalized_field_id: value},
             "messages": [
                 ToolMessage(
                     content=json.dumps(

@@ -52,6 +52,9 @@ def _is_scalar(item: Any) -> bool:
 
 # Una data e un'ora d'esempio: mostrano al modello i formati del campo meglio dei codici di strftime.
 SAMPLE_MOMENT = datetime(2026, 12, 31, 9, 30)
+# Come legge le date un <input type="date">, il campo data delle pagine di uniTicket (widgets/date.html di
+# bootstrap_italia_template): un valore in un altro formato viene scartato e il campo resta vuoto.
+DATE_INPUT_FORMAT = "%Y-%m-%d"
 
 
 def _choice_error(field: FormField, values: list[Any]) -> dict | None:
@@ -89,7 +92,8 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
 
     None svuota sempre il campo. Una scelta deve essere tra le opzioni; una scelta multipla vuole una lista
     (un valore singolo diventa una lista di un elemento); una casella vuole true o false; date e ore devono
-    essere in uno dei formati che il modulo accetta; un allegato lo aggiunge solo l'utente.
+    essere in uno dei formati che il modulo accetta, e una data passa in aaaa-mm-gg se il modulo accetta anche
+    quello; un allegato lo aggiunge solo l'utente.
     """
     if value is None:
         return None, None
@@ -112,7 +116,10 @@ def _field_value(field: FormField, value: Any) -> tuple[Any, dict | None]:
         formats = getattr(field, "constraints", {}).get("input_formats")
         if value == "" or not isinstance(formats, list) or not formats:
             return value, None
-        if isinstance(value, str) and any(_parses(value, item) for item in formats):
+        read_with = next((item for item in formats if isinstance(value, str) and _parses(value, item)), None)
+        if read_with is not None:
+            if field.type == "date" and DATE_INPUT_FORMAT in formats:
+                return datetime.strptime(value.strip(), read_with).strftime(DATE_INPUT_FORMAT), None
             return value, None
         examples = [SAMPLE_MOMENT.strftime(item) for item in formats]
         return value, {
